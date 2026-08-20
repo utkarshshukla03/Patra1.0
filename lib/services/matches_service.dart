@@ -56,6 +56,7 @@ class MatchesService {
 
       // Create match document
       final matchData = {
+        'users': [request.fromUserId, currentUser.uid], // For index-efficient queries
         'user1Id': request.fromUserId, // Person who sent the like
         'user2Id': currentUser.uid, // Person who accepted
         'matchedAt': FieldValue.serverTimestamp(),
@@ -114,33 +115,66 @@ class MatchesService {
     return _firestore
         .collection('matches')
         .where('isActive', isEqualTo: true)
-        .where('user1Id', isEqualTo: currentUser.uid)
+        .where('users', arrayContains: currentUser.uid)
         .snapshots()
-        .asyncMap((snapshot1) async {
-      final matches1 =
-          snapshot1.docs.map((doc) => Match.fromFirestore(doc)).toList();
+        .map((snapshot) {
+      final validMatches = <Match>[];
+      final seenMatchIds = <String>{};
 
-      // Also get matches where current user is user2
-      final snapshot2 = await _firestore
-          .collection('matches')
-          .where('isActive', isEqualTo: true)
-          .where('user2Id', isEqualTo: currentUser.uid)
-          .get();
+      for (final doc in snapshot.docs) {
+        try {
+          final data = doc.data();
+          final user1Id = data['user1Id'];
+          final user2Id = data['user2Id'];
 
-      final matches2 =
-          snapshot2.docs.map((doc) => Match.fromFirestore(doc)).toList();
+          // Prevent duplicates
+          if (seenMatchIds.contains(doc.id)) {
+            continue;
+          }
 
-      final allMatches = [...matches1, ...matches2];
+          // Validate user data exists and is complete
+          final user1Data = data['user1Data'] as Map<String, dynamic>?;
+          final user2Data = data['user2Data'] as Map<String, dynamic>?;
+
+          if (_isValidUserData(user1Data) && _isValidUserData(user2Data)) {
+            final match = Match.fromFirestore(doc);
+            validMatches.add(match);
+            seenMatchIds.add(doc.id);
+          } else {
+            print('⚠️ Skipping invalid match ${doc.id} with incomplete user data');
+          }
+        } catch (e) {
+          print('❌ Error parsing match ${doc.id}: $e');
+        }
+      }
 
       // Sort by last message time or match time
-      allMatches.sort((a, b) {
+      validMatches.sort((a, b) {
         final aTime = a.lastMessageAt ?? a.matchedAt;
         final bTime = b.lastMessageAt ?? b.matchedAt;
         return bTime.compareTo(aTime);
       });
 
-      return allMatches;
+      print('📋 Found ${validMatches.length} valid matches for user');
+      return validMatches;
     });
+  }
+
+  // Helper method to validate user data
+  static bool _isValidUserData(Map<String, dynamic>? userData) {
+    if (userData == null || userData.isEmpty) {
+      return false;
+    }
+    
+    final name = userData['name'];
+    final photo = userData['photo'];
+    
+    // Ensure we have at least name and photo
+    return name != null && 
+           name.toString().isNotEmpty && 
+           name.toString() != 'Unknown User' &&
+           photo != null && 
+           photo.toString().isNotEmpty;
   }
 
   // Update last message in match
@@ -165,6 +199,63 @@ class MatchesService {
     } catch (e) {
       print('❌ Error deleting match: $e');
       return false;
+    }
+  }
+
+  // Clean up invalid matches for current user and migrate old schemas
+  static Future<void> cleanupInvalidMatches() async {
+    try {
+      final currentUser = _auth.currentUser;
+      if (currentUser == null) return;
+
+      print('🧹 Starting cleanup and migration of invalid matches...');
+
+      final snapshot = await _firestore
+          .collection('matches')
+          .where('isActive', isEqualTo: true)
+          .get();
+
+      final batch = _firestore.batch();
+      int cleanedCount = 0;
+      int migratedCount = 0;
+
+      for (final doc in snapshot.docs) {
+        final data = doc.data();
+        final user1Id = data['user1Id'];
+        final user2Id = data['user2Id'];
+
+        // Check if current user is involved in this match
+        if (user1Id == currentUser.uid || user2Id == currentUser.uid) {
+          final user1Data = data['user1Data'] as Map<String, dynamic>?;
+          final user2Data = data['user2Data'] as Map<String, dynamic>?;
+
+          // If user data is invalid, deactivate the match
+          if (!_isValidUserData(user1Data) || !_isValidUserData(user2Data)) {
+            batch.update(doc.reference, {'isActive': false});
+            cleanedCount++;
+            print('🗑️ Marked invalid match ${doc.id} as inactive');
+          } else {
+            // Migrated schema logic: Ensure users array exists
+            final usersList = data['users'] as List?;
+            if (usersList == null || usersList.length < 2) {
+              batch.update(doc.reference, {
+                'users': [user1Id, user2Id]
+              });
+              migratedCount++;
+              print('📦 Migrated match ${doc.id} schema to include users list');
+            }
+          }
+        }
+      }
+
+      if (cleanedCount > 0 || migratedCount > 0) {
+        await batch.commit();
+        print('✅ Completed database operations: Cleaned: $cleanedCount, Migrated: $migratedCount');
+      } else {
+        print('✨ No invalid matches found and all schemas are up to date!');
+      }
+    } catch (e) {
+      print('❌ Error cleaning up invalid matches: $e');
     }
   }
 

@@ -51,9 +51,22 @@ class ChatService {
           .collection('messages')
           .add(messageData);
 
+      // Determine the summary text for the last message preview
+      String lastMessageSummary;
+      switch (type) {
+        case MessageType.image:
+          lastMessageSummary = '📷 Photo';
+          break;
+        case MessageType.voice:
+          lastMessageSummary = '🎤 Voice message';
+          break;
+        default:
+          lastMessageSummary = message;
+      }
+
       // Update the match document with the last message
       await _firestore.collection('matches').doc(matchId).update({
-        'lastMessage': message,
+        'lastMessage': lastMessageSummary,
         'lastMessageAt': FieldValue.serverTimestamp(),
       });
 

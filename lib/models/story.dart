@@ -12,6 +12,7 @@ class Story {
   final bool isViewed;
   final DateTime expiresAt;
   final List<String> viewedBy;
+  final bool isPublic;
 
   const Story({
     required this.id,
@@ -25,6 +26,7 @@ class Story {
     required this.isViewed,
     required this.expiresAt,
     this.viewedBy = const [],
+    this.isPublic = true,
   });
 
   // Convert Story to Map for Firestore
@@ -41,6 +43,7 @@ class Story {
       'isViewed': isViewed,
       'expiresAt': Timestamp.fromDate(expiresAt),
       'viewedBy': viewedBy,
+      'isPublic': isPublic,
     };
   }
 
@@ -59,6 +62,7 @@ class Story {
       expiresAt: (map['expiresAt'] as Timestamp?)?.toDate() ??
           DateTime.now().add(const Duration(hours: 24)),
       viewedBy: List<String>.from(map['viewedBy'] ?? []),
+      isPublic: map['isPublic'] ?? true,
     );
   }
 
@@ -103,6 +107,7 @@ class Story {
     bool? isViewed,
     DateTime? expiresAt,
     List<String>? viewedBy,
+    bool? isPublic,
   }) {
     return Story(
       id: id ?? this.id,
@@ -116,6 +121,7 @@ class Story {
       isViewed: isViewed ?? this.isViewed,
       expiresAt: expiresAt ?? this.expiresAt,
       viewedBy: viewedBy ?? this.viewedBy,
+      isPublic: isPublic ?? this.isPublic,
     );
   }
 

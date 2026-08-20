@@ -21,12 +21,14 @@ class _SettingsPageState extends State<SettingsPage> {
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0.5,
+        centerTitle: true,
         title: const Text(
           'Settings',
           style: TextStyle(
+            fontFamily: 'Ginger',
             color: Colors.black87,
-            fontSize: 20,
-            fontWeight: FontWeight.w600,
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
           ),
         ),
         leading: IconButton(
@@ -175,6 +177,7 @@ class _SettingsPageState extends State<SettingsPage> {
             child: Text(
               title,
               style: const TextStyle(
+                fontFamily: 'Ginger',
                 fontSize: 18,
                 fontWeight: FontWeight.bold,
                 color: Color(0xFF2D3436),

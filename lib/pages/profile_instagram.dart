@@ -8,6 +8,7 @@ import '../resources/auth_method.dart';
 import '../services/cloudinary_service.dart';
 import '../services/story_service.dart';
 import '../pages/story_viewer_page.dart';
+import '../pages/story_carousel_viewer.dart';
 import '../pages/settings_page.dart';
 import '../pages/story_camera_page.dart';
 import '../pages/services/share.dart';
@@ -1117,8 +1118,8 @@ class _ProfilePageState extends State<ProfilePage> {
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => StoryViewerPage(
-            story: userStories.first,
+          builder: (context) => StoryCarouselViewer(
+            stories: userStories,
             onStoryDeleted: () {
               _loadUserStories();
             },

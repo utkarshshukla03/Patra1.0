@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../pages/homePage.dart';
 import '../pages/discovery.dart';
 import '../pages/profile.dart';
+import '../pages/services/chat.dart';
+import '../pages/patra_map_page.dart';
 import '../widgets/simple_liquid_glass_navbar.dart';
 
 class MainNavigationWrapper extends StatefulWidget {
@@ -18,6 +20,8 @@ class _MainNavigationWrapperState extends State<MainNavigationWrapper> {
   final List<Widget> _pages = [
     HomePage(),
     DiscoveryPage(),
+    const PatraMapPage(),
+    Chat(),
     ProfilePage(),
   ];
 
@@ -25,19 +29,31 @@ class _MainNavigationWrapperState extends State<MainNavigationWrapper> {
     SimpleLiquidNavBarItem(
       icon: Icons.home_outlined,
       activeIcon: Icons.home,
-      activeColor: Colors.pink,
+      activeColor: const Color(0xFFB5735A),  // Hinge terracotta
       label: 'Home',
     ),
     SimpleLiquidNavBarItem(
       icon: Icons.explore_outlined,
       activeIcon: Icons.explore,
-      activeColor: Colors.purple,
+      activeColor: const Color(0xFFD4736E),  // Hinge rose
       label: 'Discover',
+    ),
+    SimpleLiquidNavBarItem(
+      icon: Icons.map_outlined,
+      activeIcon: Icons.map,
+      activeColor: const Color(0xFFB5735A),  // Elegant Hinge terracotta
+      label: 'Map',
+    ),
+    SimpleLiquidNavBarItem(
+      icon: Icons.chat_bubble_outline,
+      activeIcon: Icons.chat_bubble,
+      activeColor: const Color(0xFFD4736E),  // Elegant Hinge terracotta
+      label: 'Chat',
     ),
     SimpleLiquidNavBarItem(
       icon: Icons.person_outline,
       activeIcon: Icons.person,
-      activeColor: Colors.blue,
+      activeColor: const Color(0xFF1A1A1A),  // Hinge dark
       label: 'Profile',
     ),
   ];

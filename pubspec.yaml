@@ -51,6 +51,14 @@ dependencies:
   # qr_code_scanner: ^1.0.1    # Removed - not web compatible
   # pretty_qr_code: ^3.5.0     # Removed - not needed for web
   qr_flutter: ^4.1.0           # Web-compatible QR code package
+  
+  # Payment and UPI related packages
+  url_launcher: ^6.2.2         # For launching UPI apps
+  uni_links: ^0.5.1           # For handling app links and payment callbacks
+  crypto: ^3.0.3              # For generating payment hashes and security
+  shared_preferences: ^2.2.2   # For storing payment transaction data
+  path_provider: ^2.1.2        # For accessing device storage for payment receipts
+  flutter_map_cancellable_tile_provider: ^3.0.2
 
 dev_dependencies:
   flutter_lints: ^5.0.0

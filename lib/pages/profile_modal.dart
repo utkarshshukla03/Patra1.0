@@ -257,18 +257,18 @@ class _ProfileModalState extends State<ProfileModal> {
                                 vertical: 6,
                               ),
                               decoration: BoxDecoration(
-                                color: Colors.pink.shade50,
+                                color: const Color(0xFFF3EFE9), // Classic Hinge Minimal Light Warm Grey/Cream
                                 borderRadius: BorderRadius.circular(15),
                                 border: Border.all(
-                                  color: Colors.pink.shade200,
+                                  color: const Color(0xFFE5DFD5),
                                 ),
                               ),
                               child: Text(
                                 '${_profileData['age']}',
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontSize: 16,
                                   fontWeight: FontWeight.w600,
-                                  color: Colors.pink.shade700,
+                                  color: Color(0xFF1A1A1A), // Minimal Dark Charcoal
                                 ),
                               ),
                             ),
@@ -356,18 +356,18 @@ class _ProfileModalState extends State<ProfileModal> {
                             width: double.infinity,
                             padding: const EdgeInsets.all(16),
                             decoration: BoxDecoration(
-                              color: Colors.blue.shade50,
+                              color: const Color(0xFFF3EFE9), // Classic Hinge Minimal Light Warm Grey/Cream
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(
-                                color: Colors.blue.shade200,
+                                color: const Color(0xFFE5DFD5),
                               ),
                             ),
                             child: Text(
                               (_profileData['orientation'] as List).join(', '),
-                              style: TextStyle(
+                              style: const TextStyle(
                                 fontSize: 16,
                                 height: 1.4,
-                                color: Colors.blue.shade800,
+                                color: Color(0xFF1A1A1A), // Minimal Dark Charcoal
                                 fontWeight: FontWeight.w500,
                               ),
                             ),
@@ -395,17 +395,17 @@ class _ProfileModalState extends State<ProfileModal> {
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: 14, vertical: 8),
                                       decoration: BoxDecoration(
-                                        color: Colors.pink.shade50,
+                                        color: const Color(0xFFF3EFE9), // Classic Hinge Minimal Light Warm Grey/Cream
                                         borderRadius: BorderRadius.circular(20),
                                         border: Border.all(
-                                          color: Colors.pink.shade200,
+                                          color: const Color(0xFFE5DFD5),
                                           width: 1,
                                         ),
                                       ),
                                       child: Text(
                                         interest.toString(),
-                                        style: TextStyle(
-                                          color: Colors.pink.shade700,
+                                        style: const TextStyle(
+                                          color: Color(0xFF1A1A1A), // Minimal Dark Charcoal
                                           fontWeight: FontWeight.w600,
                                           fontSize: 14,
                                         ),

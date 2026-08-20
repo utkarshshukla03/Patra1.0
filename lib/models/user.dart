@@ -15,6 +15,13 @@ class User {
   final DateTime? dateOfBirth;
   final DateTime? createdAt;
   final DateTime? updatedAt;
+  // Boost-related fields
+  final bool? isBoostActive;
+  final DateTime? boostStartTime;
+  final DateTime? boostExpiryTime;
+  final DateTime? lastBoostPurchase;
+  final int? totalBoostsPurchased;
+  final List<Map<String, String>>? prompts;
 
   const User({
     required this.email,
@@ -31,6 +38,13 @@ class User {
     this.dateOfBirth,
     this.createdAt,
     this.updatedAt,
+    // Boost-related parameters
+    this.isBoostActive,
+    this.boostStartTime,
+    this.boostExpiryTime,
+    this.lastBoostPurchase,
+    this.totalBoostsPurchased,
+    this.prompts,
   });
 
   static User fromSnap(DocumentSnapshot snap) {
@@ -47,6 +61,24 @@ class User {
       }
       if (value is String && value.isNotEmpty) {
         return [value];
+      }
+      return null;
+    }
+
+    // Helper function to safely convert to List<Map<String, String>>
+    List<Map<String, String>>? safePromptsList(dynamic value) {
+      if (value == null) return null;
+      if (value is List) {
+        List<Map<String, String>> list = [];
+        for (var item in value) {
+          if (item is Map) {
+            list.add({
+              'question': item['question']?.toString() ?? '',
+              'answer': item['answer']?.toString() ?? '',
+            });
+          }
+        }
+        return list;
       }
       return null;
     }
@@ -72,6 +104,19 @@ class User {
       updatedAt: snapshot['updatedAt'] != null
           ? (snapshot['updatedAt'] as Timestamp).toDate()
           : null,
+      // Boost-related fields
+      isBoostActive: snapshot['isBoostActive'] ?? false,
+      boostStartTime: snapshot['boostStartTime'] != null
+          ? (snapshot['boostStartTime'] as Timestamp).toDate()
+          : null,
+      boostExpiryTime: snapshot['boostExpiryTime'] != null
+          ? (snapshot['boostExpiryTime'] as Timestamp).toDate()
+          : null,
+      lastBoostPurchase: snapshot['lastBoostPurchase'] != null
+          ? (snapshot['lastBoostPurchase'] as Timestamp).toDate()
+          : null,
+      totalBoostsPurchased: snapshot['totalBoostsPurchased'] ?? 0,
+      prompts: safePromptsList(snapshot['prompts']),
     );
   }
 
@@ -91,6 +136,18 @@ class User {
             dateOfBirth != null ? Timestamp.fromDate(dateOfBirth!) : null,
         "createdAt": createdAt != null ? Timestamp.fromDate(createdAt!) : null,
         "updatedAt": updatedAt != null ? Timestamp.fromDate(updatedAt!) : null,
+        // Boost-related fields
+        "isBoostActive": isBoostActive,
+        "boostStartTime":
+            boostStartTime != null ? Timestamp.fromDate(boostStartTime!) : null,
+        "boostExpiryTime": boostExpiryTime != null
+            ? Timestamp.fromDate(boostExpiryTime!)
+            : null,
+        "lastBoostPurchase": lastBoostPurchase != null
+            ? Timestamp.fromDate(lastBoostPurchase!)
+            : null,
+        "totalBoostsPurchased": totalBoostsPurchased,
+        "prompts": prompts,
       };
 
   // Calculate age from date of birth
@@ -113,5 +170,17 @@ class User {
       return photoUrls!.first;
     }
     return photoUrl;
+  }
+
+  // Check if boost is currently active
+  bool get hasActiveBoost {
+    if (isBoostActive != true || boostExpiryTime == null) return false;
+    return DateTime.now().isBefore(boostExpiryTime!);
+  }
+
+  // Get remaining boost time
+  Duration get remainingBoostTime {
+    if (!hasActiveBoost) return Duration.zero;
+    return boostExpiryTime!.difference(DateTime.now());
   }
 }

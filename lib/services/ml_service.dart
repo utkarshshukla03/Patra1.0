@@ -1,12 +1,33 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart';
 
 class MLService {
-  static const String _baseUrl = kDebugMode
-      ? 'http://localhost:5000/api' // Development
-      : 'https://your-ml-api-url.com/api'; // Production
+  static String get _baseUrl {
+    // Allows overriding backend URL at build time:
+    // flutter run --dart-define=ML_API_BASE_URL=http://<host>:5000/api
+    const overrideUrl = String.fromEnvironment('ML_API_BASE_URL');
+    if (overrideUrl.isNotEmpty) {
+      return overrideUrl;
+    }
+
+    if (!kDebugMode) {
+      return 'https://your-ml-api-url.com/api';
+    }
+
+    if (kIsWeb) {
+      return 'http://localhost:5000/api';
+    }
+
+    // Android emulator cannot access host localhost directly.
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://10.0.2.2:5000/api';
+    }
+
+    // iOS simulator / desktop debug.
+    return 'http://127.0.0.1:5000/api';
+  }
 
   static const Duration _timeout = Duration(seconds: 30);
 
@@ -74,8 +95,8 @@ class MLService {
         throw Exception(
             'ML API request failed with status ${response.statusCode}');
       }
-    } on SocketException {
-      print('🤖 ML Service: Network error - ML service unavailable');
+    } on TimeoutException {
+      print('🤖 ML Service: Request timed out - ML service unavailable');
       return [];
     } on http.ClientException {
       print('🤖 ML Service: HTTP client error - ML service unavailable');

@@ -143,8 +143,8 @@ class _RequestCardState extends State<RequestCard>
                               decoration: BoxDecoration(
                                 color:
                                     widget.request.type == RequestType.superlike
-                                        ? Colors.blue.shade50
-                                        : Colors.pink.shade50,
+                                        ? const Color(0xFFFDF4E5) // Elegant Premium Gold Backing
+                                        : const Color(0xFFFBF1EE), // Soft Pastel Terracotta Tint
                                 borderRadius: BorderRadius.circular(20),
                               ),
                               child: Row(
@@ -157,8 +157,8 @@ class _RequestCardState extends State<RequestCard>
                                     size: 16,
                                     color: widget.request.type ==
                                             RequestType.superlike
-                                        ? Colors.blue.shade600
-                                        : Colors.pink.shade600,
+                                        ? const Color(0xFFD49E37) // Premium Gold
+                                        : const Color(0xFFB5735A), // Classic Terracotta
                                   ),
                                   const SizedBox(width: 4),
                                   Text(
@@ -170,8 +170,8 @@ class _RequestCardState extends State<RequestCard>
                                       fontWeight: FontWeight.w600,
                                       color: widget.request.type ==
                                               RequestType.superlike
-                                          ? Colors.blue.shade600
-                                          : Colors.pink.shade600,
+                                          ? const Color(0xFFD49E37)
+                                          : const Color(0xFFB5735A),
                                     ),
                                   ),
                                 ],
@@ -291,16 +291,16 @@ class _RequestCardState extends State<RequestCard>
                               child: Container(
                                 height: 48,
                                 decoration: BoxDecoration(
-                                  gradient: LinearGradient(
+                                  gradient: const LinearGradient(
                                     colors: [
-                                      Colors.pink.shade400,
-                                      Colors.pink.shade600,
+                                      Color(0xFFC8826B), // Premium light terracotta
+                                      Color(0xFFB5735A), // Classic terracotta
                                     ],
                                   ),
                                   borderRadius: BorderRadius.circular(24),
                                   boxShadow: [
                                     BoxShadow(
-                                      color: Colors.pink.shade200,
+                                      color: const Color(0xFFB5735A).withOpacity(0.2),
                                       blurRadius: 8,
                                       offset: const Offset(0, 4),
                                     ),

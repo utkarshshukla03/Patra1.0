@@ -189,21 +189,24 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
   }
 
   void _showPasswordRequirementsDialog() {
+    final dialogNavigator = Navigator.of(context);
+    bool isDialogClosed = false;
+
     showDialog(
       context: context,
       barrierDismissible: true,
       barrierColor: Colors.black.withOpacity(0.3),
-      builder: (BuildContext context) {
+      builder: (BuildContext dialogCtx) {
         return GestureDetector(
-          onTap: () => Navigator.of(context).pop(),
+          onTap: () => Navigator.of(dialogCtx).pop(),
           child: Scaffold(
             backgroundColor: Colors.transparent,
             body: Center(
               child: GestureDetector(
                 onTap: () {}, // Prevent dialog from closing when tapping inside
                 child: Container(
-                  margin: EdgeInsets.symmetric(horizontal: 30),
-                  padding: EdgeInsets.all(25),
+                  margin: const EdgeInsets.symmetric(horizontal: 30),
+                  padding: const EdgeInsets.all(25),
                   decoration: BoxDecoration(
                     color: Colors.black.withOpacity(0.8),
                     borderRadius: BorderRadius.circular(20),
@@ -222,13 +225,13 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
+                      const Icon(
                         Icons.lock_outline,
                         color: Colors.white,
                         size: 40,
                       ),
-                      SizedBox(height: 15),
-                      Text(
+                      const SizedBox(height: 15),
+                      const Text(
                         'Password Requirements',
                         style: TextStyle(
                           color: Colors.white,
@@ -236,9 +239,9 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
                           fontWeight: FontWeight.bold,
                         ),
                       ),
-                      SizedBox(height: 15),
+                      const SizedBox(height: 15),
                       Container(
-                        padding: EdgeInsets.all(15),
+                        padding: const EdgeInsets.all(15),
                         decoration: BoxDecoration(
                           color: Colors.white.withOpacity(0.1),
                           borderRadius: BorderRadius.circular(12),
@@ -251,19 +254,19 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             _buildRequirementItem('At least 8 characters long'),
-                            SizedBox(height: 8),
+                            const SizedBox(height: 8),
                             _buildRequirementItem(
                                 'Contains uppercase letter (A-Z)'),
-                            SizedBox(height: 8),
+                            const SizedBox(height: 8),
                             _buildRequirementItem(
                                 'Contains lowercase letter (a-z)'),
-                            SizedBox(height: 8),
+                            const SizedBox(height: 8),
                             _buildRequirementItem(
                                 'Contains at least one number (0-9)'),
                           ],
                         ),
                       ),
-                      SizedBox(height: 20),
+                      const SizedBox(height: 20),
                       Text(
                         'Tap anywhere to dismiss',
                         style: TextStyle(
@@ -279,12 +282,14 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
           ),
         );
       },
-    );
+    ).then((_) {
+      isDialogClosed = true;
+    });
 
     // Auto dismiss after 3 seconds
-    Future.delayed(Duration(seconds: 3), () {
-      if (Navigator.canPop(context)) {
-        Navigator.of(context).pop();
+    Future.delayed(const Duration(seconds: 3), () {
+      if (mounted && !isDialogClosed) {
+        dialogNavigator.pop();
       }
     });
   }
@@ -388,22 +393,12 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
             children: [
               Container(
                 decoration: BoxDecoration(
-                  color: Colors.white,
+                  color: const Color(0xFFF3EFE9), // Classic Hinge Light Cream/Warm Grey
                   borderRadius: BorderRadius.circular(20),
                   border: hasError
                       ? Border.all(color: Colors.red, width: 2)
                       : Border.all(
-                          color: Colors.grey.withOpacity(0.3), width: 1),
-                  boxShadow: [
-                    BoxShadow(
-                      color: hasError
-                          ? Colors.red.withOpacity(0.2)
-                          : Colors.grey.withOpacity(0.1),
-                      spreadRadius: 1,
-                      blurRadius: 10,
-                      offset: Offset(0, 3),
-                    ),
-                  ],
+                          color: const Color(0xFFE5DFD5), width: 1),
                 ),
                 child: TextField(
                   controller: controller,
@@ -423,7 +418,7 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
                     ),
                     prefixIcon: Icon(
                       icon,
-                      color: hasError ? Colors.red : Colors.grey[600],
+                      color: hasError ? Colors.red : const Color(0xFFB5735A), // Hinge Terracotta Prefix Icon
                       size: 24,
                     ),
                     suffixIcon: isPassword
@@ -432,7 +427,7 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
                               (isPasswordVisible ?? false)
                                   ? Icons.visibility
                                   : Icons.visibility_off,
-                              color: hasError ? Colors.red : Colors.grey[600],
+                              color: hasError ? Colors.red : const Color(0xFFB5735A),
                             ),
                             onPressed: togglePasswordVisibility,
                           )
@@ -483,170 +478,164 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
 
   @override
   Widget build(BuildContext context) {
+    final bool isKeyboardOpen = MediaQuery.of(context).viewInsets.bottom > 0;
     return FadeTransition(
       opacity: _fadeAnimation,
-      child: SingleChildScrollView(
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 25.0),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: MediaQuery.of(context).size.height -
-                  MediaQuery.of(context).padding.top,
-            ),
-            child: IntrinsicHeight(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(height: 40),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: constraints.maxHeight,
+              ),
+              child: IntrinsicHeight(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 25.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      SizedBox(height: isKeyboardOpen ? 10 : 40),
 
-                  // Back button (conditional)
-                  if (widget.showBackButton)
-                    GestureDetector(
-                      onTap: widget.onBack,
-                      child: Container(
-                        padding: EdgeInsets.all(10),
-                        child: Icon(
-                          Icons.arrow_back_ios,
-                          color: Colors.grey[600],
-                          size: 24,
-                        ),
-                      ),
-                    ),
-
-                  SizedBox(height: widget.showBackButton ? 40 : 80),
-
-                  // Heading
-                  Text(
-                    'Your Credentials',
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.grey[800],
-                      height: 1.3,
-                    ),
-                  ),
-
-                  SizedBox(height: 15),
-
-                  Text(
-                    'We\'ll use your Thapar email to keep your account secure',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Colors.grey[600],
-                      height: 1.4,
-                    ),
-                  ),
-
-                  SizedBox(height: 40),
-
-                  // Email field
-                  _buildTextField(
-                    controller: _emailController,
-                    hintText: 'Enter your @thapar.edu email',
-                    icon: Icons.email_outlined,
-                    hasError: _hasEmailError,
-                    errorText: _emailErrorText,
-                    shakeAnimation: _emailShakeAnimation,
-                    focusNode: _emailFocusNode,
-                  ),
-
-                  SizedBox(height: 25),
-
-                  // Password field
-                  _buildTextField(
-                    controller: _passwordController,
-                    hintText: 'Create a strong password',
-                    icon: Icons.lock_outline,
-                    hasError: _hasPasswordError,
-                    errorText: _passwordErrorText,
-                    shakeAnimation: _passwordShakeAnimation,
-                    focusNode: _passwordFocusNode,
-                    isPassword: true,
-                    isPasswordVisible: _isPasswordVisible,
-                    togglePasswordVisibility: () {
-                      setState(() {
-                        _isPasswordVisible = !_isPasswordVisible;
-                      });
-                    },
-                  ),
-
-                  SizedBox(height: 25),
-
-                  // Confirm password field
-                  _buildTextField(
-                    controller: _confirmPasswordController,
-                    hintText: 'Confirm your password',
-                    icon: Icons.lock_outline,
-                    hasError: _hasConfirmPasswordError,
-                    errorText: _confirmPasswordErrorText,
-                    shakeAnimation: _confirmPasswordShakeAnimation,
-                    focusNode: _confirmPasswordFocusNode,
-                    isPassword: true,
-                    isPasswordVisible: _isConfirmPasswordVisible,
-                    togglePasswordVisibility: () {
-                      setState(() {
-                        _isConfirmPasswordVisible = !_isConfirmPasswordVisible;
-                      });
-                    },
-                  ),
-
-                  SizedBox(height: 20),
-
-                  // Continue button
-                  Container(
-                    width: double.infinity,
-                    margin: EdgeInsets.only(bottom: 30),
-                    child: GestureDetector(
-                      onTap: _isLoading ? null : _validateAndProceed,
-                      child: Container(
-                        padding: EdgeInsets.symmetric(vertical: 18),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: _isLoading
-                                ? [Colors.grey[400]!, Colors.grey[500]!]
-                                : [Colors.pink, Colors.pink.shade700],
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                          ),
-                          borderRadius: BorderRadius.circular(20),
-                          boxShadow: [
-                            BoxShadow(
-                              color: (_isLoading ? Colors.grey : Colors.pink)
-                                  .withOpacity(0.3),
-                              spreadRadius: 2,
-                              blurRadius: 10,
-                              offset: Offset(0, 3),
+                      // Back button (conditional)
+                      if (widget.showBackButton)
+                        GestureDetector(
+                          onTap: widget.onBack,
+                          child: Container(
+                            padding: const EdgeInsets.all(10),
+                            child: Icon(
+                              Icons.arrow_back_ios,
+                              color: Colors.grey[600],
+                              size: 24,
                             ),
-                          ],
+                          ),
                         ),
-                        child: Center(
-                          child: _isLoading
-                              ? SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(
-                                    color: Colors.white,
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : Text(
-                                  'Continue',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 1,
-                                  ),
-                                ),
+
+                      SizedBox(height: isKeyboardOpen ? 10 : (widget.showBackButton ? 20 : 60)),
+
+                      // Heading
+                      Text(
+                        'Your Credentials',
+                        style: TextStyle(
+                          fontSize: isKeyboardOpen ? 22 : 32,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.grey[800],
+                          height: 1.3,
                         ),
                       ),
-                    ),
+
+                      if (!isKeyboardOpen) ...[
+                        const SizedBox(height: 15),
+                        Text(
+                          'We\'ll use your Thapar email to keep your account secure',
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: Colors.grey[600],
+                            height: 1.4,
+                          ),
+                        ),
+                      ],
+
+                      SizedBox(height: isKeyboardOpen ? 15 : 40),
+
+                      // Email field
+                      _buildTextField(
+                        controller: _emailController,
+                        hintText: 'Enter your @thapar.edu email',
+                        icon: Icons.email_outlined,
+                        hasError: _hasEmailError,
+                        errorText: _emailErrorText,
+                        shakeAnimation: _emailShakeAnimation,
+                        focusNode: _emailFocusNode,
+                      ),
+
+                      SizedBox(height: isKeyboardOpen ? 12 : 25),
+
+                      // Password field
+                      _buildTextField(
+                        controller: _passwordController,
+                        hintText: 'Create a strong password',
+                        icon: Icons.lock_outline,
+                        hasError: _hasPasswordError,
+                        errorText: _passwordErrorText,
+                        shakeAnimation: _passwordShakeAnimation,
+                        focusNode: _passwordFocusNode,
+                        isPassword: true,
+                        isPasswordVisible: _isPasswordVisible,
+                        togglePasswordVisibility: () {
+                          setState(() {
+                            _isPasswordVisible = !_isPasswordVisible;
+                          });
+                        },
+                      ),
+
+                      SizedBox(height: isKeyboardOpen ? 12 : 25),
+
+                      // Confirm password field
+                      _buildTextField(
+                        controller: _confirmPasswordController,
+                        hintText: 'Confirm your password',
+                        icon: Icons.lock_outline,
+                        hasError: _hasConfirmPasswordError,
+                        errorText: _confirmPasswordErrorText,
+                        shakeAnimation: _confirmPasswordShakeAnimation,
+                        focusNode: _confirmPasswordFocusNode,
+                        isPassword: true,
+                        isPasswordVisible: _isConfirmPasswordVisible,
+                        togglePasswordVisibility: () {
+                          setState(() {
+                            _isConfirmPasswordVisible = !_isConfirmPasswordVisible;
+                          });
+                        },
+                      ),
+
+                      const Spacer(),
+
+                      SizedBox(height: isKeyboardOpen ? 10 : 20),
+
+                      // Continue button
+                      Container(
+                        width: double.infinity,
+                        margin: EdgeInsets.only(bottom: isKeyboardOpen ? 10 : 30),
+                        child: GestureDetector(
+                          onTap: _isLoading ? null : _validateAndProceed,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(vertical: 18),
+                            decoration: BoxDecoration(
+                              color: _isLoading
+                                  ? Colors.grey[300]
+                                  : const Color(0xFFB5735A),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Center(
+                              child: _isLoading
+                                  ? const SizedBox(
+                                      height: 20,
+                                      width: 20,
+                                      child: CircularProgressIndicator(
+                                        color: Colors.white,
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : const Text(
+                                      'Continue',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.bold,
+                                        letterSpacing: 1,
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }

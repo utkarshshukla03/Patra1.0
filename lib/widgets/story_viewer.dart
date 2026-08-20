@@ -173,12 +173,16 @@ class _StoryViewerState extends State<StoryViewer>
   }
 
   Widget _buildStoryContent(UserStory story) {
+    final imageProvider = story.storyImage.isNotEmpty && story.storyImage.startsWith('http')
+        ? NetworkImage(story.storyImage)
+        : const NetworkImage('https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?w=800');
+
     return Container(
       width: double.infinity,
       height: double.infinity,
       decoration: BoxDecoration(
         image: DecorationImage(
-          image: NetworkImage(story.storyImage),
+          image: imageProvider,
           fit: BoxFit.cover,
         ),
       ),
@@ -251,9 +255,11 @@ class _StoryViewerState extends State<StoryViewer>
           // User avatar
           CircleAvatar(
             radius: 20,
-            backgroundImage: NetworkImage(story.userPhoto),
+            backgroundImage: story.userPhoto.isNotEmpty && story.userPhoto.startsWith('http')
+                ? NetworkImage(story.userPhoto)
+                : const NetworkImage('https://images.unsplash.com/photo-1534528741775-53994a69daeb?w=150'),
           ),
-          SizedBox(width: 12),
+          const SizedBox(width: 12),
 
           // User info
           Expanded(

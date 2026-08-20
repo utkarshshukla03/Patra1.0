@@ -120,10 +120,17 @@ class _RequestsListState extends State<RequestsList> {
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
             decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Colors.pink.shade400, Colors.pink.shade600],
+              gradient: const LinearGradient(
+                colors: [Color(0xFFC8826B), Color(0xFFB5735A)],
               ),
               borderRadius: BorderRadius.circular(25),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFFB5735A).withOpacity(0.2),
+                  blurRadius: 8,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
             child: const Text(
               'Start swiping to get matches!',

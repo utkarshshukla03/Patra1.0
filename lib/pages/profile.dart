@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:firebase_auth/firebase_auth.dart' as auth;
 import 'package:image_picker/image_picker.dart';
 import 'dart:io';
@@ -8,6 +9,7 @@ import '../resources/auth_method.dart';
 import '../services/cloudinary_service.dart';
 import '../services/story_service.dart';
 import '../pages/story_viewer_page.dart';
+import '../pages/story_carousel_viewer.dart';
 import '../pages/settings_page.dart';
 import '../pages/story_camera_page.dart';
 import '../pages/services/share.dart';
@@ -29,6 +31,30 @@ class _ProfilePageState extends State<ProfilePage> {
   final TextEditingController _bioController = TextEditingController();
   final TextEditingController _locationController = TextEditingController();
   final TextEditingController _ageController = TextEditingController();
+
+  // Prompts-related editing variables
+  final List<String> _selectedPrompts = [
+    'I won\'t shut up about...',
+    'First round is on me if...',
+    'A life goal of mine is...',
+  ];
+  final List<TextEditingController> _promptAnswerControllers = [
+    TextEditingController(),
+    TextEditingController(),
+    TextEditingController(),
+  ];
+  final List<String> _promptQuestions = [
+    'I won\'t shut up about...',
+    'First round is on me if...',
+    'A life goal of mine is...',
+    'We\'ll get along if...',
+    'Simple things I love...',
+    'Dating me is like...',
+    'My absolute happiest moment...',
+    'Most spontaneous thing I\'ve done...',
+    'The secret to getting on my good side...',
+    'I get geeky about...',
+  ];
 
   // Image data for photo editing
   List<dynamic> imageData = List.filled(6, null);
@@ -91,6 +117,9 @@ class _ProfilePageState extends State<ProfilePage> {
     _bioController.dispose();
     _locationController.dispose();
     _ageController.dispose();
+    for (var controller in _promptAnswerControllers) {
+      controller.dispose();
+    }
     super.dispose();
   }
 
@@ -113,6 +142,15 @@ class _ProfilePageState extends State<ProfilePage> {
             age: userProfile['age'],
             gender: userProfile['gender'],
             location: userProfile['location'],
+            prompts: userProfile['prompts'] != null
+                ? (userProfile['prompts'] as List).map((item) {
+                    final map = item as Map;
+                    return {
+                      'question': map['question']?.toString() ?? '',
+                      'answer': map['answer']?.toString() ?? '',
+                    };
+                  }).toList()
+                : null,
           );
           if (currentUser != null) {
             _bioController.text = currentUser!.bio ?? '';
@@ -122,6 +160,14 @@ class _ProfilePageState extends State<ProfilePage> {
             selectedInterests = List.from(currentUser!.interests ?? []);
             selectedOrientations = List.from(currentUser!.orientation ?? []);
             selectedGender = currentUser!.gender;
+
+            // Load existing prompts
+            if (currentUser!.prompts != null && currentUser!.prompts!.isNotEmpty) {
+              for (int i = 0; i < currentUser!.prompts!.length && i < 3; i++) {
+                _selectedPrompts[i] = currentUser!.prompts![i]['question'] ?? _selectedPrompts[i];
+                _promptAnswerControllers[i].text = currentUser!.prompts![i]['answer'] ?? '';
+              }
+            }
 
             // Load existing photos
             if (currentUser!.photoUrls != null) {
@@ -161,7 +207,7 @@ class _ProfilePageState extends State<ProfilePage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.grey[50],
+      backgroundColor: const Color(0xFFFCFAF6), // Classic Premium Cream
       body: SafeArea(
         child: currentUser == null
             ? const Center(child: CircularProgressIndicator())
@@ -189,49 +235,59 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Widget _buildHeader() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      height: 60, // Clean standard header height
       decoration: const BoxDecoration(
-        color: Colors.white,
+        color: Color(0xFFFCFAF6), // Match warm cream background
         border: Border(
-          bottom: BorderSide(color: Colors.grey, width: 0.2),
+          bottom: BorderSide(color: Color(0xFFE5DFD5), width: 0.5),
         ),
       ),
-      child: Row(
+      child: Stack(
         children: [
-          const Spacer(),
-          Text(
-            isEditing ? 'Edit Profile' : 'Profile',
-            style: const TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.w600,
-              color: Colors.black87,
+          // Perfectly centered title
+          Center(
+            child: Text(
+              isEditing ? 'Edit Profile' : 'Profile',
+              style: const TextStyle(
+                fontFamily: 'Ginger',
+                fontSize: 24, // Consistent premium font size
+                fontWeight: FontWeight.bold,
+                color: Colors.black87,
+              ),
             ),
           ),
-          const Spacer(),
-          if (isEditing)
-            TextButton(
-              onPressed: () {
-                setState(() {
-                  isEditing = false;
-                });
-              },
-              child: const Text(
-                'Cancel',
-                style: TextStyle(color: Colors.grey),
-              ),
-            )
-          else
-            IconButton(
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const SettingsPage(),
-                  ),
-                );
-              },
-              icon: const Icon(Icons.menu, color: Colors.black87),
+          
+          // Trailing action button (Cancel or Settings)
+          Positioned(
+            right: 8,
+            top: 0,
+            bottom: 0,
+            child: Center(
+              child: isEditing
+                  ? TextButton(
+                      onPressed: () {
+                        setState(() {
+                          isEditing = false;
+                        });
+                      },
+                      child: const Text(
+                        'Cancel',
+                        style: TextStyle(color: Colors.grey, fontSize: 16),
+                      ),
+                    )
+                  : IconButton(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => const SettingsPage(),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.menu, color: Colors.black87),
+                    ),
             ),
+          ),
         ],
       ),
     );
@@ -242,13 +298,17 @@ class _ProfilePageState extends State<ProfilePage> {
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: const Color(0xFFE5DFD5), // Subtle border
+          width: 1.0,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.1),
-            spreadRadius: 1,
-            blurRadius: 8,
-            offset: const Offset(0, 2),
+            color: Colors.black.withOpacity(0.04), // Softer premium shadow
+            spreadRadius: 0,
+            blurRadius: 16,
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -308,12 +368,24 @@ class _ProfilePageState extends State<ProfilePage> {
                       ),
                       padding: const EdgeInsets.all(3),
                       child: ClipOval(
-                        child: currentUser?.photoUrls?.isNotEmpty == true
+                        child: (currentUser?.photoUrls?.isNotEmpty == true &&
+                                currentUser!.photoUrls!.first.isNotEmpty &&
+                                currentUser!.photoUrls!.first.startsWith('http'))
                             ? Image.network(
                                 currentUser!.photoUrls!.first,
                                 fit: BoxFit.cover,
                                 width: double.infinity,
                                 height: double.infinity,
+                                errorBuilder: (context, error, stackTrace) {
+                                  return Container(
+                                    color: Colors.grey[200],
+                                    child: const Icon(
+                                      Icons.person,
+                                      size: 60,
+                                      color: Colors.grey,
+                                    ),
+                                  );
+                                },
                               )
                             : Container(
                                 color: Colors.grey[200],
@@ -345,7 +417,7 @@ class _ProfilePageState extends State<ProfilePage> {
                       width: 36,
                       height: 36,
                       decoration: BoxDecoration(
-                        color: const Color(0xFF1877F2),
+                        color: const Color(0xFFB5735A), // Classic Terracotta instead of Facebook Blue
                         shape: BoxShape.circle,
                         border: Border.all(color: Colors.white, width: 3),
                       ),
@@ -366,9 +438,10 @@ class _ProfilePageState extends State<ProfilePage> {
           Text(
             TextUtils.formatUsername(currentUser?.username),
             style: const TextStyle(
+              fontFamily: 'Ginger',
               fontSize: 24,
               fontWeight: FontWeight.bold,
-              color: Colors.black87,
+              color: Color(0xFF1A1A1A), // Charcoal
             ),
           ),
 
@@ -386,10 +459,10 @@ class _ProfilePageState extends State<ProfilePage> {
                   },
                   style: OutlinedButton.styleFrom(
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    side: const BorderSide(color: Color(0xFF6C5CE7)),
-                    backgroundColor: Color(0xFF6C5CE7),
+                    side: const BorderSide(color: Color(0xFF1A1A1A)), // Charcoal Border
+                    backgroundColor: const Color(0xFF1A1A1A), // Premium Charcoal Background
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
+                      borderRadius: BorderRadius.circular(12), // Matching the premium 12px card border radius
                     ),
                   ),
                   child: const Text(
@@ -465,6 +538,13 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         const SizedBox(height: 24),
 
+        // My Prompts Section
+        _buildEditSection(
+          'My Prompts',
+          _buildEditPromptsSection(),
+        ),
+        const SizedBox(height: 24),
+
         // Interests Section
         _buildEditSection(
           'My Interests',
@@ -519,10 +599,11 @@ class _ProfilePageState extends State<ProfilePage> {
           child: ElevatedButton(
             onPressed: _updateProfile,
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF6C5CE7),
+              backgroundColor: const Color(0xFFB5735A), // Terracotta Theme Accent
               padding: const EdgeInsets.symmetric(vertical: 16),
+              elevation: 0,
               shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(8),
+                borderRadius: BorderRadius.circular(12),
               ),
             ),
             child: const Text(
@@ -547,7 +628,13 @@ class _ProfilePageState extends State<ProfilePage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        // About Me Section
+        // Photo 1 (Cover Photo - ALWAYS at the top in standard dating apps)
+        if (photos.length > photoIndex) ...[
+          _buildPhotoSection(photos[photoIndex++]),
+          const SizedBox(height: 24),
+        ],
+
+        // About Me Section (Bio directly underneath main photo)
         if (currentUser?.bio?.isNotEmpty == true) ...[
           _buildSectionWithTitle(
             'About Me',
@@ -557,9 +644,15 @@ class _ProfilePageState extends State<ProfilePage> {
           const SizedBox(height: 24),
         ],
 
-        // Photo 1
+        // Photo 2
         if (photos.length > photoIndex) ...[
           _buildPhotoSection(photos[photoIndex++]),
+          const SizedBox(height: 24),
+        ],
+
+        // Prompt Card 1
+        if (currentUser?.prompts != null && currentUser!.prompts!.isNotEmpty) ...[
+          _buildPromptCard(currentUser!.prompts![0], const Color(0xFFF0EAE1)),
           const SizedBox(height: 24),
         ],
 
@@ -573,9 +666,15 @@ class _ProfilePageState extends State<ProfilePage> {
           const SizedBox(height: 24),
         ],
 
-        // Photo 2
+        // Photo 3
         if (photos.length > photoIndex) ...[
           _buildPhotoSection(photos[photoIndex++]),
+          const SizedBox(height: 24),
+        ],
+
+        // Prompt Card 2
+        if (currentUser?.prompts != null && currentUser!.prompts!.length > 1) ...[
+          _buildPromptCard(currentUser!.prompts![1], const Color(0xFFE3DCF0)),
           const SizedBox(height: 24),
         ],
 
@@ -589,13 +688,19 @@ class _ProfilePageState extends State<ProfilePage> {
           const SizedBox(height: 24),
         ],
 
-        // Photo 3
+        // Photo 4
         if (photos.length > photoIndex) ...[
           _buildPhotoSection(photos[photoIndex++]),
           const SizedBox(height: 24),
         ],
 
-        // Personal Details Section
+        // Prompt Card 3
+        if (currentUser?.prompts != null && currentUser!.prompts!.length > 2) ...[
+          _buildPromptCard(currentUser!.prompts![2], const Color(0xFFE8F1F5)),
+          const SizedBox(height: 24),
+        ],
+
+        // Personal Details Section (Age, Gender)
         _buildSectionWithTitle(
           'Personal Details',
           _buildPersonalDetailsSection(),
@@ -603,13 +708,13 @@ class _ProfilePageState extends State<ProfilePage> {
         ),
         const SizedBox(height: 24),
 
-        // Photo 4
+        // Photo 5
         if (photos.length > photoIndex) ...[
           _buildPhotoSection(photos[photoIndex++]),
           const SizedBox(height: 24),
         ],
 
-        // Lifestyle Section (if we have more data)
+        // Lifestyle Section (Location)
         if (currentUser?.location?.isNotEmpty == true) ...[
           _buildSectionWithTitle(
             'Lifestyle',
@@ -619,13 +724,9 @@ class _ProfilePageState extends State<ProfilePage> {
           const SizedBox(height: 24),
         ],
 
-        // Remaining Photos Gallery
-        if (photos.length > photoIndex) ...[
-          _buildSectionWithTitle(
-            'More Photos',
-            _buildRemainingPhotosGallery(photos.skip(photoIndex).toList()),
-            Icons.photo_library_outlined,
-          ),
+        // Render any remaining photos in full large size
+        for (int i = photoIndex; i < photos.length; i++) ...[
+          _buildPhotoSection(photos[i]),
           const SizedBox(height: 24),
         ],
 
@@ -635,16 +736,247 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  Widget _buildPromptCard(Map<String, String> prompt, Color cardBg) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: const Color(0xFFE5DFD5),
+          width: 1.0,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.02),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            prompt['question'] ?? '',
+            style: const TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+              letterSpacing: 1.0,
+              color: Color(0xFF7D59B3),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            prompt['answer'] ?? '',
+            style: const TextStyle(
+              fontFamily: 'Ginger',
+              fontSize: 20,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF2E2240),
+              height: 1.3,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildEditPromptsSection() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: List.generate(3, (index) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'PROMPT SECTION ${index + 1}',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+                letterSpacing: 1.5,
+                color: Color(0xFF8A6AB8),
+              ),
+            ),
+            const SizedBox(height: 8),
+
+            // Prompt Selector button
+            GestureDetector(
+              onTap: () => _showPromptPicker(index),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF3EFE9),
+                  borderRadius: BorderRadius.circular(15),
+                  border: Border.all(color: const Color(0xFFE5DFD5), width: 1),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.chat_bubble_outline_rounded,
+                      color: Color(0xFFB5735A),
+                      size: 20,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        _selectedPrompts[index],
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF1A1A1A),
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: Colors.grey[600],
+                      size: 22,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+
+            // Shorter Answer Input Card
+            Container(
+              decoration: BoxDecoration(
+                color: const Color(0xFFF3EFE9),
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(color: const Color(0xFFE5DFD5), width: 1),
+              ),
+              child: TextField(
+                controller: _promptAnswerControllers[index],
+                maxLines: 2,
+                maxLength: 150,
+                style: TextStyle(
+                  fontSize: 14,
+                  color: Colors.grey[800],
+                  fontWeight: FontWeight.w500,
+                  height: 1.2,
+                ),
+                decoration: InputDecoration(
+                  border: InputBorder.none,
+                  hintText: 'Type your answer here...',
+                  hintStyle: TextStyle(
+                    color: Colors.grey[500],
+                    fontSize: 14,
+                  ),
+                  prefixIcon: const Icon(
+                    Icons.edit_note_rounded,
+                    color: Color(0xFFB5735A),
+                    size: 20,
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  counterStyle: TextStyle(
+                    color: Colors.grey[500],
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+            ),
+            if (index < 2) const SizedBox(height: 20),
+          ],
+        );
+      }),
+    );
+  }
+
+  void _showPromptPicker(int indexToUpdate) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+        decoration: const BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.only(
+            topLeft: Radius.circular(30),
+            topRight: Radius.circular(30),
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Center(
+              child: Container(
+                width: 36,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 24),
+            const Text(
+              'Select a Prompt',
+              style: TextStyle(
+                fontFamily: 'Ginger',
+                fontSize: 20,
+                fontWeight: FontWeight.bold,
+                color: Color(0xFF1A1A1A),
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 16),
+            Flexible(
+              child: ListView.builder(
+                shrinkWrap: true,
+                itemCount: _promptQuestions.length,
+                itemBuilder: (context, index) {
+                  final prompt = _promptQuestions[index];
+                  final isSelected = prompt == _selectedPrompts[indexToUpdate];
+                  return ListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    title: Text(
+                      prompt,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                        color: isSelected ? const Color(0xFFB5735A) : Colors.grey[800],
+                      ),
+                    ),
+                    trailing: isSelected
+                        ? const Icon(Icons.check_circle, color: Color(0xFFB5735A))
+                        : null,
+                    onTap: () {
+                      setState(() {
+                        _selectedPrompts[indexToUpdate] = prompt;
+                      });
+                      Navigator.pop(context);
+                    },
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildSectionWithTitle(String title, Widget content, IconData icon) {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: const Color(0xFFE5DFD5), // Subtle premium border
+          width: 1.0,
+        ),
         boxShadow: [
           BoxShadow(
-            color: Colors.grey.withOpacity(0.08),
-            spreadRadius: 1,
-            blurRadius: 12,
+            color: Colors.black.withOpacity(0.04), // Softer premium shadow
+            spreadRadius: 0,
+            blurRadius: 16,
             offset: const Offset(0, 4),
           ),
         ],
@@ -652,19 +984,18 @@ class _ProfilePageState extends State<ProfilePage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Title Header
+          // Title Header (Minimal & Elegant)
           Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [
-                  const Color(0xFF6C5CE7).withOpacity(0.1),
-                  const Color(0xFF74B9FF).withOpacity(0.1),
-                ],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(
+                bottom: BorderSide(
+                  color: Color(0xFFE5DFD5), // Subtle divider line
+                  width: 0.5,
+                ),
               ),
-              borderRadius: const BorderRadius.only(
+              borderRadius: BorderRadius.only(
                 topLeft: Radius.circular(20),
                 topRight: Radius.circular(20),
               ),
@@ -674,16 +1005,12 @@ class _ProfilePageState extends State<ProfilePage> {
                 Container(
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [Color(0xFF6C5CE7), Color(0xFF74B9FF)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
+                    color: const Color(0xFFFBF1EE), // Soft pastel terracotta/peach tint
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: Icon(
                     icon,
-                    color: Colors.white,
+                    color: const Color(0xFFB5735A), // Unified Classic Terracotta
                     size: 20,
                   ),
                 ),
@@ -691,9 +1018,10 @@ class _ProfilePageState extends State<ProfilePage> {
                 Text(
                   title,
                   style: const TextStyle(
-                    fontSize: 20,
+                    fontFamily: 'Ginger',
+                    fontSize: 18,
                     fontWeight: FontWeight.bold,
-                    color: Color(0xFF2D3436),
+                    color: Color(0xFF1A1A1A), // Minimal Dark Charcoal
                   ),
                 ),
               ],
@@ -723,49 +1051,27 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Widget _buildInterestsDisplay() {
     final interests = currentUser?.interests ?? [];
-    final interestColors = [
-      [const Color(0xFFFF6B6B), const Color(0xFFFF8E8E)], // Red gradient
-      [const Color(0xFF4ECDC4), const Color(0xFF6BCCC7)], // Teal gradient
-      [const Color(0xFF45B7D1), const Color(0xFF5BC5E8)], // Blue gradient
-      [const Color(0xFF96CEB4), const Color(0xFFA8D8C1)], // Green gradient
-      [const Color(0xFFFECA57), const Color(0xFFFFD35A)], // Yellow gradient
-      [const Color(0xFFFF9FF3), const Color(0xFFFFB3F6)], // Pink gradient
-      [const Color(0xFFBB6BD9), const Color(0xFFC77DDB)], // Purple gradient
-      [const Color(0xFFFF7675), const Color(0xFFFF8787)], // Coral gradient
-    ];
 
     return Wrap(
       spacing: 8,
-      runSpacing: 12,
-      children: interests.asMap().entries.map((entry) {
-        int index = entry.key;
-        String interest = entry.value;
-        final colors = interestColors[index % interestColors.length];
-
+      runSpacing: 8,
+      children: interests.map((interest) {
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: colors,
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+            color: const Color(0xFFF3EFE9), // Classic Hinge Minimal Light Warm Grey/Cream
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: const Color(0xFFE5DFD5), // Subtle border
+              width: 1.0,
             ),
-            borderRadius: BorderRadius.circular(25),
-            boxShadow: [
-              BoxShadow(
-                color: colors[0].withOpacity(0.3),
-                blurRadius: 8,
-                offset: const Offset(0, 3),
-              ),
-            ],
           ),
           child: Text(
             interest,
             style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w600,
-              fontSize: 14,
-              letterSpacing: 0.5,
+              color: Color(0xFF1A1A1A), // Minimal Dark Charcoal
+              fontWeight: FontWeight.w500,
+              fontSize: 13,
             ),
           ),
         );
@@ -775,46 +1081,27 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Widget _buildLookingForDisplay() {
     final orientations = currentUser?.orientation ?? [];
-    final orientationColors = [
-      [const Color(0xFF6C5CE7), const Color(0xFF74B9FF)], // Primary gradient
-      [const Color(0xFF00B894), const Color(0xFF81ECEC)], // Green gradient
-      [const Color(0xFFE17055), const Color(0xFFFF7675)], // Orange gradient
-      [const Color(0xFD79A8), const Color(0xFFE84393)], // Pink gradient
-      [const Color(0xFF00CEC9), const Color(0xFF55A3FF)], // Cyan gradient
-    ];
 
     return Wrap(
       spacing: 8,
-      runSpacing: 12,
-      children: orientations.asMap().entries.map((entry) {
-        int index = entry.key;
-        String orientation = entry.value;
-        final colors = orientationColors[index % orientationColors.length];
-
+      runSpacing: 8,
+      children: orientations.map((orientation) {
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
           decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: colors,
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
+            color: const Color(0xFFF3EFE9), // Classic Hinge Minimal Light Warm Grey/Cream
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: const Color(0xFFE5DFD5), // Subtle border
+              width: 1.0,
             ),
-            borderRadius: BorderRadius.circular(30),
-            boxShadow: [
-              BoxShadow(
-                color: colors[0].withOpacity(0.3),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
           ),
           child: Text(
             orientation,
             style: const TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w700,
-              fontSize: 15,
-              letterSpacing: 0.5,
+              color: Color(0xFF1A1A1A), // Minimal Dark Charcoal
+              fontWeight: FontWeight.w500,
+              fontSize: 13,
             ),
           ),
         );
@@ -864,13 +1151,14 @@ class _ProfilePageState extends State<ProfilePage> {
 
   Widget _buildDetailRow(
       IconData icon, String label, String value, Color color) {
+    const brandColor = Color(0xFFB5735A); // Brand Unified Terracotta
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: color.withOpacity(0.1),
+        color: const Color(0xFFFCFAF6), // Match warm cream
         borderRadius: BorderRadius.circular(16),
         border: Border.all(
-          color: color.withOpacity(0.2),
+          color: const Color(0xFFE5DFD5), // Subtle boundary border
           width: 1,
         ),
       ),
@@ -879,12 +1167,12 @@ class _ProfilePageState extends State<ProfilePage> {
           Container(
             padding: const EdgeInsets.all(8),
             decoration: BoxDecoration(
-              color: color,
+              color: const Color(0xFFFBF1EE), // Warm cream/terracotta backdrop
               borderRadius: BorderRadius.circular(12),
             ),
             child: Icon(
               icon,
-              color: Colors.white,
+              color: brandColor,
               size: 20,
             ),
           ),
@@ -897,7 +1185,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   label,
                   style: TextStyle(
                     fontSize: 12,
-                    color: color.withOpacity(0.8),
+                    color: Colors.grey[600],
                     fontWeight: FontWeight.w500,
                     letterSpacing: 0.5,
                   ),
@@ -907,7 +1195,7 @@ class _ProfilePageState extends State<ProfilePage> {
                   value,
                   style: const TextStyle(
                     fontSize: 16,
-                    color: Color(0xFF2D3436),
+                    color: Color(0xFF1A1A1A), // Minimal Dark Charcoal
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -920,6 +1208,9 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _buildPhotoSection(String photoUrl) {
+    if (photoUrl.isEmpty || !photoUrl.startsWith('http')) {
+      return const SizedBox.shrink();
+    }
     return Container(
       height: 300,
       decoration: BoxDecoration(
@@ -959,6 +1250,8 @@ class _ProfilePageState extends State<ProfilePage> {
   }
 
   Widget _buildRemainingPhotosGallery(List<String> photos) {
+    final validPhotos = photos.where((p) => p.isNotEmpty && p.startsWith('http')).toList();
+    if (validPhotos.isEmpty) return const SizedBox.shrink();
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
@@ -968,7 +1261,7 @@ class _ProfilePageState extends State<ProfilePage> {
         mainAxisSpacing: 12,
         childAspectRatio: 0.8,
       ),
-      itemCount: photos.length,
+      itemCount: validPhotos.length,
       itemBuilder: (context, index) {
         return Container(
           decoration: BoxDecoration(
@@ -984,7 +1277,7 @@ class _ProfilePageState extends State<ProfilePage> {
           child: ClipRRect(
             borderRadius: BorderRadius.circular(16),
             child: Image.network(
-              photos[index],
+              validPhotos[index],
               fit: BoxFit.cover,
               errorBuilder: (context, error, stackTrace) {
                 return Container(
@@ -1122,39 +1415,93 @@ class _ProfilePageState extends State<ProfilePage> {
       ),
       itemCount: 6,
       itemBuilder: (context, index) {
-        return GestureDetector(
-          onTap: () => _pickImage(index),
-          child: Container(
-            decoration: BoxDecoration(
-              color: Colors.grey[200],
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.grey[300]!),
+        final hasImage = imageData[index] != null &&
+            (imageData[index] is! String ||
+                ((imageData[index] as String).isNotEmpty &&
+                    (imageData[index] as String).startsWith('http')));
+
+        return Stack(
+          children: [
+            GestureDetector(
+              onTap: () => _pickImage(index),
+              child: Container(
+                width: double.infinity,
+                height: double.infinity,
+                decoration: BoxDecoration(
+                  color: Colors.grey[200],
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: Colors.grey[300]!),
+                ),
+                child: hasImage
+                    ? ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: imageData[index] is XFile
+                            ? (kIsWeb
+                                ? FutureBuilder<Uint8List>(
+                                    future: (imageData[index] as XFile).readAsBytes(),
+                                    builder: (context, snapshot) {
+                                      if (snapshot.hasData) {
+                                        return Image.memory(
+                                          snapshot.data!,
+                                          fit: BoxFit.cover,
+                                        );
+                                      } else {
+                                        return const Center(
+                                          child: CircularProgressIndicator(
+                                            valueColor: AlwaysStoppedAnimation<Color>(
+                                                Color(0xFFB5735A)),
+                                          ),
+                                        );
+                                      }
+                                    },
+                                  )
+                                : Image.file(
+                                    File((imageData[index] as XFile).path),
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (context, error, stackTrace) {
+                                      return const Icon(Icons.error, color: Colors.red);
+                                    },
+                                  ))
+                            : Image.network(
+                                imageData[index] as String,
+                                fit: BoxFit.cover,
+                                errorBuilder: (context, error, stackTrace) {
+                                  return const Icon(Icons.error, color: Colors.red);
+                                },
+                              ),
+                      )
+                    : const Icon(
+                        Icons.add_a_photo,
+                        color: Colors.grey,
+                        size: 32,
+                      ),
+              ),
             ),
-            child: imageData[index] != null
-                ? ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: imageData[index] is XFile
-                        ? Image.file(
-                            File((imageData[index] as XFile).path),
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) {
-                              return const Icon(Icons.error, color: Colors.red);
-                            },
-                          )
-                        : Image.network(
-                            imageData[index] as String,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) {
-                              return const Icon(Icons.error, color: Colors.red);
-                            },
-                          ),
-                  )
-                : const Icon(
-                    Icons.add_a_photo,
-                    color: Colors.grey,
-                    size: 32,
+            if (hasImage)
+              Positioned(
+                top: 4,
+                right: 4,
+                child: GestureDetector(
+                  onTap: () {
+                    setState(() {
+                      imageData[index] = null;
+                    });
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(4),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withOpacity(0.6),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.close,
+                      color: Colors.white,
+                      size: 14,
+                    ),
                   ),
-          ),
+                ),
+              ),
+          ],
         );
       },
     );
@@ -1179,10 +1526,10 @@ class _ProfilePageState extends State<ProfilePage> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
-              color: isSelected ? const Color(0xFF6C5CE7) : Colors.white,
+              color: isSelected ? const Color(0xFFB5735A) : Colors.white,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: isSelected ? const Color(0xFF6C5CE7) : Colors.grey[300]!,
+                color: isSelected ? const Color(0xFFB5735A) : Colors.grey[300]!,
               ),
             ),
             child: Text(
@@ -1218,10 +1565,10 @@ class _ProfilePageState extends State<ProfilePage> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
-              color: isSelected ? const Color(0xFF00B894) : Colors.white,
+              color: isSelected ? const Color(0xFFB5735A) : Colors.white,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: isSelected ? const Color(0xFF00B894) : Colors.grey[300]!,
+                color: isSelected ? const Color(0xFFB5735A) : Colors.grey[300]!,
               ),
             ),
             child: Text(
@@ -1253,10 +1600,10 @@ class _ProfilePageState extends State<ProfilePage> {
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
             decoration: BoxDecoration(
-              color: isSelected ? const Color(0xFF6C5CE7) : Colors.white,
+              color: isSelected ? const Color(0xFFB5735A) : Colors.white,
               borderRadius: BorderRadius.circular(20),
               border: Border.all(
-                color: isSelected ? const Color(0xFF6C5CE7) : Colors.grey[300]!,
+                color: isSelected ? const Color(0xFFB5735A) : Colors.grey[300]!,
               ),
             ),
             child: Text(
@@ -1278,8 +1625,8 @@ class _ProfilePageState extends State<ProfilePage> {
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => StoryViewerPage(
-            story: userStories.first,
+          builder: (context) => StoryCarouselViewer(
+            stories: userStories,
             onStoryDeleted: () {
               _loadUserStories();
             },
@@ -1385,6 +1732,18 @@ class _ProfilePageState extends State<ProfilePage> {
         }
       }
 
+      // Construct prompts list from edit fields
+      List<Map<String, String>> finalPrompts = [];
+      for (int i = 0; i < 3; i++) {
+        final answer = _promptAnswerControllers[i].text.trim();
+        if (answer.isNotEmpty) {
+          finalPrompts.add({
+            'question': _selectedPrompts[i],
+            'answer': answer,
+          });
+        }
+      }
+
       // Update user profile in database
       String result = await AuthMethods().updateUserProfile(
         bio: _bioController.text.trim(),
@@ -1393,6 +1752,7 @@ class _ProfilePageState extends State<ProfilePage> {
         interests: selectedInterests,
         orientation: selectedOrientations,
         photoUrls: finalPhotoUrls.isNotEmpty ? finalPhotoUrls : null,
+        prompts: finalPrompts,
       );
 
       // Close loading dialog

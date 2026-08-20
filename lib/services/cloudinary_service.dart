@@ -508,6 +508,7 @@ class CloudinaryService {
     String? gender,
     List<String>? orientation,
     DateTime? dateOfBirth,
+    List<Map<String, String>>? prompts,
   }) async {
     try {
       final user = _auth.currentUser;
@@ -535,12 +536,15 @@ class CloudinaryService {
         updateData['photoUrls'] = photoUrls;
         updateData['photoUrl'] = photoUrls[0]; // Set primary photo
       }
+      if (prompts != null && prompts.isNotEmpty) {
+        updateData['prompts'] = prompts;
+      }
 
       await _firestore.collection('users').doc(user.uid).update(updateData);
 
       print('Profile setup completed successfully for user: ${user.uid}');
       print(
-          'Data saved: interests=${interests.length}, bio=${bio != null}, location=${location != null}, gender=${gender != null}, orientation=${orientation?.length ?? 0}, photos=${photoUrls?.length ?? 0}, dob=${dateOfBirth != null}');
+          'Data saved: interests=${interests.length}, bio=${bio != null}, location=${location != null}, gender=${gender != null}, orientation=${orientation?.length ?? 0}, photos=${photoUrls?.length ?? 0}, dob=${dateOfBirth != null}, prompts=${prompts?.length ?? 0}');
       return true;
     } catch (e) {
       print('Error completing profile setup: $e');

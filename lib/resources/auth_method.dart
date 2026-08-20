@@ -11,7 +11,7 @@ class AuthMethods {
   // Stream of auth changes
   Stream<User?> get authStateChanges => _auth.authStateChanges();
 
-  // Login user with email and password
+  // Login user with email or username and password
   Future<String> loginUser({
     required String email,
     required String password,
@@ -22,17 +22,40 @@ class AuthMethods {
         return "Please fill in all fields";
       }
 
+      String resolvedEmail = email.trim();
+
+      // Check if the input is a username (doesn't contain '@')
+      if (!resolvedEmail.contains('@')) {
+        print('Input is a username: $resolvedEmail. Querying Firestore to resolve to email...');
+        QuerySnapshot usernameQuery = await _firestore
+            .collection('users')
+            .where('username', isEqualTo: resolvedEmail.toLowerCase())
+            .limit(1)
+            .get();
+
+        if (usernameQuery.docs.isEmpty) {
+          return "No user found with this username. Please sign up first.";
+        }
+
+        final userData = usernameQuery.docs.first.data() as Map<String, dynamic>;
+        resolvedEmail = userData['email'] ?? '';
+        if (resolvedEmail.isEmpty) {
+          return "Could not resolve username to an email address.";
+        }
+        print('Username resolved to email: $resolvedEmail');
+      }
+
       // Debug: Log the email being used
-      print('Attempting login with email: $email');
+      print('Attempting login with resolved email: $resolvedEmail');
 
       // Check if email is from thapar.edu or thapr.edu domain
-      if (!email.endsWith('@thapar.edu') && !email.endsWith('@thapr.edu')) {
+      if (!resolvedEmail.endsWith('@thapar.edu') && !resolvedEmail.endsWith('@thapr.edu')) {
         return "Please use your thapar.edu or thapr.edu email ID to login";
       }
 
       // Sign in with email and password
       UserCredential userCredential = await _auth.signInWithEmailAndPassword(
-        email: email,
+        email: resolvedEmail,
         password: password,
       );
 
@@ -300,6 +323,7 @@ class AuthMethods {
     List<String>? interests,
     List<String>? orientation,
     List<String>? photoUrls,
+    List<Map<String, String>>? prompts,
   }) async {
     try {
       String? uid = getCurrentUserId();
@@ -317,6 +341,7 @@ class AuthMethods {
       if (interests != null) updateData['interests'] = interests;
       if (orientation != null) updateData['orientation'] = orientation;
       if (photoUrls != null) updateData['photoUrls'] = photoUrls;
+      if (prompts != null) updateData['prompts'] = prompts;
 
       await _firestore.collection('users').doc(uid).update(updateData);
 

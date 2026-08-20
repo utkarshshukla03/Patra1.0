@@ -68,174 +68,178 @@ class _GenderStepPageState extends State<GenderStepPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
-      body: SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: MediaQuery.of(context).size.height,
-          ),
-          child: IntrinsicHeight(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(height: 20),
+      backgroundColor: Colors.transparent,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: constraints.maxHeight,
+              ),
+              child: IntrinsicHeight(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 20),
 
-                  // Header
-                  Text(
-                    'I am a',
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black87,
-                    ),
-                  ),
+                      // Header
+                      const Text(
+                        'I am a',
+                        style: TextStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black87,
+                        ),
+                      ),
 
-                  SizedBox(height: 8),
+                      const SizedBox(height: 8),
 
-                  Text(
-                    'This helps us show you to the right people',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Colors.grey[600],
-                      height: 1.4,
-                    ),
-                  ),
+                      Text(
+                        'This helps us show you to the right people',
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: Colors.grey[600],
+                          height: 1.4,
+                        ),
+                      ),
 
-                  SizedBox(height: 40),
+                      const SizedBox(height: 40),
 
-                  // Gender Options - Chip Style
-                  Expanded(
-                    child: SingleChildScrollView(
-                      child: Wrap(
-                        spacing: 12,
-                        runSpacing: 12,
-                        children: genderOptions.map((option) {
-                          final isSelected = selectedGender == option['value'];
-                          return GestureDetector(
-                            onTap: () {
-                              setState(() {
-                                selectedGender = option['value'];
-                              });
-                            },
-                            child: Container(
-                              padding: EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 12),
-                              decoration: BoxDecoration(
-                                color: isSelected
-                                    ? option['color']
-                                    : Colors.grey[100],
-                                borderRadius: BorderRadius.circular(25),
-                                border: Border.all(
-                                  color: isSelected
-                                      ? option['color']
-                                      : Colors.grey[300]!,
-                                  width: 1.5,
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    option['icon'],
+                      // Gender Options - Chip Style
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: Wrap(
+                            spacing: 12,
+                            runSpacing: 12,
+                            children: genderOptions.map((option) {
+                              final isSelected = selectedGender == option['value'];
+                              return GestureDetector(
+                                onTap: () {
+                                  setState(() {
+                                    selectedGender = option['value'];
+                                  });
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 12),
+                                  decoration: BoxDecoration(
                                     color: isSelected
-                                        ? Colors.white
-                                        : option['color'],
-                                    size: 18,
-                                  ),
-                                  SizedBox(width: 6),
-                                  Text(
-                                    option['value'],
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.w600,
+                                        ? const Color(0xFFB5735A)
+                                        : const Color(0xFFF3EFE9),
+                                    borderRadius: BorderRadius.circular(25),
+                                    border: Border.all(
                                       color: isSelected
-                                          ? Colors.white
-                                          : Colors.black87,
+                                          ? const Color(0xFFB5735A)
+                                          : const Color(0xFFE5DFD5),
+                                      width: 1.0,
                                     ),
                                   ),
-                                ],
-                              ),
-                            ),
-                          );
-                        }).toList(),
-                      ),
-                    ),
-                  ),
-
-                  SizedBox(height: 20),
-
-                  // Navigation Buttons
-                  Row(
-                    children: [
-                      // Back Button
-                      Expanded(
-                        flex: 1,
-                        child: GestureDetector(
-                          onTap: widget.onBack,
-                          child: Container(
-                            padding: EdgeInsets.symmetric(vertical: 16),
-                            decoration: BoxDecoration(
-                              color: Colors.grey[100],
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey[300]!),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'Back',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.grey[700],
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        option['icon'],
+                                        color: isSelected
+                                            ? Colors.white
+                                            : const Color(0xFF1A1A1A),
+                                        size: 18,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        option['value'],
+                                        style: TextStyle(
+                                          fontSize: 14,
+                                          fontWeight: FontWeight.w600,
+                                          color: isSelected
+                                              ? Colors.white
+                                              : const Color(0xFF1A1A1A),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
-                              ),
-                            ),
+                              );
+                            }).toList(),
                           ),
                         ),
                       ),
 
-                      SizedBox(width: 16),
+                      const SizedBox(height: 20),
 
-                      // Continue Button
-                      Expanded(
-                        flex: 2,
-                        child: GestureDetector(
-                          onTap: selectedGender != null
-                              ? () => widget.onNext(selectedGender!)
-                              : null,
-                          child: Container(
-                            padding: EdgeInsets.symmetric(vertical: 16),
-                            decoration: BoxDecoration(
-                              color: selectedGender != null
-                                  ? Colors.pink
-                                  : Colors.grey[300],
-                              borderRadius: BorderRadius.circular(12),
+                      // Navigation Buttons
+                      Row(
+                        children: [
+                          // Back Button
+                          Expanded(
+                            flex: 1,
+                            child: GestureDetector(
+                              onTap: widget.onBack,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                decoration: BoxDecoration(
+                                  color: Colors.grey[100],
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: Colors.grey[300]!),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    'Back',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.grey[700],
+                                    ),
+                                  ),
+                                ),
+                              ),
                             ),
-                            child: Center(
-                              child: Text(
-                                'Continue',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
+                          ),
+
+                          const SizedBox(width: 16),
+
+                          // Continue Button
+                          Expanded(
+                            flex: 2,
+                            child: GestureDetector(
+                              onTap: selectedGender != null
+                                  ? () => widget.onNext(selectedGender!)
+                                  : null,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                decoration: BoxDecoration(
                                   color: selectedGender != null
-                                      ? Colors.white
-                                      : Colors.grey[600],
+                                      ? const Color(0xFFB5735A)
+                                      : Colors.grey[300],
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    'Continue',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                      color: selectedGender != null
+                                          ? Colors.white
+                                          : Colors.grey[600],
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
+
+                      const SizedBox(height: 32),
                     ],
                   ),
-
-                  SizedBox(height: 32),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }

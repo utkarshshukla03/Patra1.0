@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import '../models/chat_message.dart';
+import '../services/cloudinary_service.dart';
 
 class MessageComposer extends StatefulWidget {
   final Function(String content, MessageType type) onSendMessage;
@@ -19,8 +21,10 @@ class MessageComposer extends StatefulWidget {
 
 class _MessageComposerState extends State<MessageComposer> {
   late TextEditingController _textController;
+  final CloudinaryService _cloudinaryService = CloudinaryService();
   bool _isRecording = false;
   bool _hasText = false;
+  bool _isUploadingImage = false;
 
   @override
   void initState() {
@@ -43,12 +47,64 @@ class _MessageComposerState extends State<MessageComposer> {
     }
   }
 
-  void _sendImageMessage() {
-    // Mock image sharing
-    widget.onSendMessage('Shared an image', MessageType.image);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Image sharing feature coming soon!')),
-    );
+  Future<void> _sendImageMessage() async {
+    if (_isUploadingImage) return;
+
+    final ImagePicker picker = ImagePicker();
+    try {
+      final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+      if (image == null) return;
+
+      setState(() {
+        _isUploadingImage = true;
+      });
+
+      // Show instant uploading toast/snackbar
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Row(
+              children: [
+                SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                ),
+                SizedBox(width: 12),
+                Text('Uploading image...'),
+              ],
+            ),
+            duration: Duration(seconds: 2),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+
+      final String? imageUrl = await _cloudinaryService.uploadImageFromXFile(image);
+
+      if (imageUrl != null) {
+        widget.onSendMessage(imageUrl, MessageType.image);
+      } else {
+        throw Exception('Cloudinary upload returned null URL');
+      }
+    } catch (e) {
+      print('❌ Error picking or uploading image: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('❌ Failed to upload image: $e'),
+            backgroundColor: Colors.red,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isUploadingImage = false;
+        });
+      }
+    }
   }
 
   void _toggleVoiceRecording() {
@@ -85,21 +141,31 @@ class _MessageComposerState extends State<MessageComposer> {
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             // Image button
-            GestureDetector(
-              onTap: _sendImageMessage,
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Icon(
-                  Icons.image_outlined,
-                  color: Colors.grey.shade600,
-                  size: 20,
-                ),
-              ),
-            ),
+            _isUploadingImage
+                ? Container(
+                    padding: const EdgeInsets.all(10),
+                    width: 44,
+                    height: 44,
+                    child: const CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: Colors.pink,
+                    ),
+                  )
+                : GestureDetector(
+                    onTap: _sendImageMessage,
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: Colors.grey.shade100,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Icon(
+                        Icons.image_outlined,
+                        color: Colors.grey.shade600,
+                        size: 20,
+                      ),
+                    ),
+                  ),
 
             const SizedBox(width: 12),
 

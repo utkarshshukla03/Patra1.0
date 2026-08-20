@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import '../models/chat_message.dart';
 import '../services/chat_service.dart';
 import '../widgets/message_composer.dart';
@@ -32,6 +33,9 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   StreamSubscription<bool>? _typingSubscription;
   bool _isOtherUserTyping = false;
   Timer? _typingTimer;
+  Timer? _otherUserTypingTimeoutTimer;
+  bool _isFirstLoad = true;
+  String? _currentUserPhotoUrl;
 
   @override
   void initState() {
@@ -39,6 +43,30 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
     _loadMessages();
     _markMessagesAsRead();
     _listenToTypingIndicator();
+    _loadCurrentUserPhoto();
+  }
+
+  void _loadCurrentUserPhoto() async {
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser != null) {
+      try {
+        final userDoc = await FirebaseFirestore.instance
+            .collection('users')
+            .doc(currentUser.uid)
+            .get();
+        if (userDoc.exists && mounted) {
+          final data = userDoc.data();
+          if (data != null) {
+            setState(() {
+              _currentUserPhotoUrl = data['photoUrl'] ?? 
+                  (data['photoUrls'] as List?)?.first?.toString();
+            });
+          }
+        }
+      } catch (e) {
+        print('❌ Error loading current user photo: $e');
+      }
+    }
   }
 
   void _loadMessages() {
@@ -48,14 +76,23 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
         setState(() {
           _messages = messages;
         });
-        // Scroll to bottom when new messages arrive
+
+        // Mark messages as read since we are actively looking at this screen
+        _markMessagesAsRead();
+
+        // Scroll to bottom
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (_scrollController.hasClients) {
-            _scrollController.animateTo(
-              _scrollController.position.maxScrollExtent,
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOut,
-            );
+            if (_isFirstLoad) {
+              _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
+              _isFirstLoad = false;
+            } else {
+              _scrollController.animateTo(
+                _scrollController.position.maxScrollExtent,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeOut,
+              );
+            }
           }
         });
       },
@@ -75,9 +112,26 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   void _listenToTypingIndicator() {
     _typingSubscription = ChatService.getTypingIndicator(widget.matchId, widget.otherUserId).listen(
       (isTyping) {
-        setState(() {
-          _isOtherUserTyping = isTyping;
-        });
+        _otherUserTypingTimeoutTimer?.cancel();
+        
+        if (isTyping) {
+          setState(() {
+            _isOtherUserTyping = true;
+          });
+          
+          // Automatically hide typing indicator after 5 seconds of no updates (typing decay)
+          _otherUserTypingTimeoutTimer = Timer(const Duration(seconds: 5), () {
+            if (mounted) {
+              setState(() {
+                _isOtherUserTyping = false;
+              });
+            }
+          });
+        } else {
+          setState(() {
+            _isOtherUserTyping = false;
+          });
+        }
       },
     );
   }
@@ -271,16 +325,16 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
 
   Widget _buildTypingIndicator() {
     return Container(
-      margin: const EdgeInsets.only(bottom: 8),
+      margin: const EdgeInsets.only(bottom: 8, left: 8),
       child: Row(
         children: [
           CircleAvatar(
-            radius: 16,
+            radius: 14,
             backgroundImage: NetworkImage(widget.otherUserPhoto),
           ),
           const SizedBox(width: 8),
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: Colors.grey.shade200,
               borderRadius: BorderRadius.circular(20),
@@ -288,23 +342,8 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SizedBox(
-                  width: 40,
-                  child: Row(
-                    children: [
-                      for (int i = 0; i < 3; i++)
-                        Container(
-                          width: 6,
-                          height: 6,
-                          margin: const EdgeInsets.only(right: 2),
-                          decoration: BoxDecoration(
-                            color: Colors.grey.shade500,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+                for (int i = 0; i < 3; i++)
+                  AnimatedDot(delayMs: i * 200),
               ],
             ),
           ),
@@ -328,6 +367,8 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   }
 
   Widget _buildMessageBubble(ChatMessage message, bool isCurrentUser) {
+    final isImage = message.type == MessageType.image;
+    
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       child: Row(
@@ -345,21 +386,26 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
           Flexible(
             child: Container(
               constraints: BoxConstraints(
-                maxWidth: MediaQuery.of(context).size.width * 0.75,
+                maxWidth: MediaQuery.of(context).size.width * 0.72,
               ),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              padding: isImage 
+                  ? const EdgeInsets.all(3) 
+                  : const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
-                color: isCurrentUser ? Colors.pink.shade500 : Colors.white,
+                color: isImage 
+                    ? Colors.white 
+                    : (isCurrentUser ? Colors.pink.shade500 : Colors.white),
                 borderRadius: BorderRadius.only(
                   topLeft: const Radius.circular(20),
                   topRight: const Radius.circular(20),
                   bottomLeft: Radius.circular(isCurrentUser ? 20 : 4),
                   bottomRight: Radius.circular(isCurrentUser ? 4 : 20),
                 ),
+                border: isImage ? Border.all(color: Colors.grey.shade200, width: 1) : null,
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.05),
-                    blurRadius: 8,
+                    color: Colors.black.withOpacity(0.04),
+                    blurRadius: 6,
                     offset: const Offset(0, 2),
                   ),
                 ],
@@ -372,14 +418,19 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
             CircleAvatar(
               radius: 12,
               backgroundColor: Colors.pink.shade100,
-              child: Text(
-                'Y',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.pink.shade700,
-                ),
-              ),
+              backgroundImage: _currentUserPhotoUrl != null 
+                  ? NetworkImage(_currentUserPhotoUrl!) 
+                  : null,
+              child: _currentUserPhotoUrl == null
+                  ? Text(
+                      'Y',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.pink.shade700,
+                      ),
+                    )
+                  : null,
             ),
           ],
         ],
@@ -399,55 +450,106 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
           ),
         );
       case MessageType.image:
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 200,
-              height: 150,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade200,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Icon(Icons.image, size: 50),
-            ),
-            if (message.content.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                message.content,
-                style: TextStyle(
-                  color: isCurrentUser ? Colors.white : Colors.black87,
-                  fontSize: 14,
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(17),
+          child: GestureDetector(
+            onTap: () {
+              Navigator.push(
+                context,
+                PageRouteBuilder(
+                  opaque: false,
+                  barrierColor: Colors.black,
+                  pageBuilder: (context, _, __) => FullScreenImagePage(
+                    imageUrl: message.content,
+                    senderName: message.senderName,
+                  ),
                 ),
+              );
+            },
+            child: Hero(
+              tag: message.content,
+              child: Image.network(
+                message.content,
+                width: 220,
+                fit: BoxFit.cover,
+                loadingBuilder: (context, child, loadingProgress) {
+                  if (loadingProgress == null) return child;
+                  return Container(
+                    width: 220,
+                    height: 160,
+                    color: Colors.grey.shade100,
+                    child: Center(
+                      child: CircularProgressIndicator(
+                        value: loadingProgress.expectedTotalBytes != null
+                            ? loadingProgress.cumulativeBytesLoaded /
+                                loadingProgress.expectedTotalBytes!
+                            : null,
+                        color: Colors.pink,
+                        strokeWidth: 2,
+                      ),
+                    ),
+                  );
+                },
+                errorBuilder: (context, error, stackTrace) {
+                  return Container(
+                    width: 220,
+                    height: 160,
+                    color: Colors.grey.shade100,
+                    child: const Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.broken_image_outlined, color: Colors.grey, size: 40),
+                        SizedBox(height: 8),
+                        Text(
+                          'Image load failed',
+                          style: TextStyle(color: Colors.grey, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  );
+                },
               ),
-            ],
-          ],
+            ),
+          ),
         );
       case MessageType.voice:
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              Icons.play_arrow,
+              Icons.play_arrow_rounded,
               color: isCurrentUser ? Colors.white : Colors.pink.shade500,
+              size: 28,
             ),
-            const SizedBox(width: 8),
+            const SizedBox(width: 4),
             Container(
-              width: 100,
-              height: 20,
-              decoration: BoxDecoration(
-                color: isCurrentUser
-                    ? Colors.white.withOpacity(0.3)
-                    : Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(10),
+              width: 110,
+              height: 24,
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                children: List.generate(15, (index) {
+                  // Premium-looking mock wave visualizer bars!
+                  final height = (index % 3 == 0 ? 16.0 : (index % 2 == 0 ? 10.0 : 6.0));
+                  return Container(
+                    width: 3,
+                    height: height,
+                    decoration: BoxDecoration(
+                      color: isCurrentUser
+                          ? Colors.white.withOpacity(0.6)
+                          : Colors.grey.shade400,
+                      borderRadius: BorderRadius.circular(1.5),
+                    ),
+                  );
+                }),
               ),
             ),
             const SizedBox(width: 8),
             Text(
-              '0:32',
+              '0:12',
               style: TextStyle(
                 color: isCurrentUser ? Colors.white70 : Colors.grey.shade600,
                 fontSize: 12,
+                fontWeight: FontWeight.w500,
               ),
             ),
           ],
@@ -478,8 +580,149 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
     _messagesSubscription?.cancel();
     _typingSubscription?.cancel();
     _typingTimer?.cancel();
+    _otherUserTypingTimeoutTimer?.cancel();
     _messageController.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+}
+
+// Custom animated dot fortyping indicator
+class AnimatedDot extends StatefulWidget {
+  final int delayMs;
+  const AnimatedDot({super.key, required this.delayMs});
+
+  @override
+  State<AnimatedDot> createState() => _AnimatedDotState();
+}
+
+class _AnimatedDotState extends State<AnimatedDot> with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+  late Animation<double> _animation;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 600),
+    );
+
+    _animation = Tween<double>(begin: 0.0, end: -8.0).animate(
+      CurvedAnimation(
+        parent: _controller,
+        curve: Curves.easeInOut,
+      ),
+    );
+
+    Future.delayed(Duration(milliseconds: widget.delayMs), () {
+      if (mounted) {
+        _controller.repeat(reverse: true);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _animation,
+      builder: (context, child) {
+        return Transform.translate(
+          offset: Offset(0, _animation.value),
+          child: Container(
+            width: 6,
+            height: 6,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            decoration: BoxDecoration(
+              color: Colors.grey.shade500,
+              shape: BoxShape.circle,
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+}
+
+// Premium glassmorphic full screen image viewer
+class FullScreenImagePage extends StatelessWidget {
+  final String imageUrl;
+  final String senderName;
+
+  const FullScreenImagePage({
+    super.key,
+    required this.imageUrl,
+    required this.senderName,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black.withOpacity(0.9),
+      body: Stack(
+        children: [
+          // Immersive Zoomable Image
+          Center(
+            child: InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 4.0,
+              child: Hero(
+                tag: imageUrl,
+                child: Image.network(
+                  imageUrl,
+                  fit: BoxFit.contain,
+                  width: double.infinity,
+                  height: double.infinity,
+                ),
+              ),
+            ),
+          ),
+
+          // Top Header (Glossy glassmorphic bar)
+          Positioned(
+            top: 0,
+            left: 0,
+            right: 0,
+            child: Container(
+              padding: const EdgeInsets.only(top: 50, bottom: 16, left: 16, right: 16),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    Colors.black.withOpacity(0.7),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded, color: Colors.white, size: 28),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                  Text(
+                    'Shared by $senderName',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(width: 48), // Spacer for centering title
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

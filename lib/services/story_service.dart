@@ -23,6 +23,7 @@ class StoryService {
     required String locationName,
     double? latitude,
     double? longitude,
+    bool isPublic = true,
   }) async {
     try {
       // Generate unique story ID
@@ -59,6 +60,7 @@ class StoryService {
         isViewed: false,
         expiresAt: DateTime.now().add(const Duration(hours: 24)),
         viewedBy: [],
+        isPublic: isPublic,
       );
 
       // Save to Firestore
@@ -125,13 +127,13 @@ class StoryService {
     });
   }
 
-  /// Get stories for map display (with location data) - simplified version
+  /// Get stories for map display (with location data) - simplified version (only public stories)
   static Stream<List<Story>> getStoriesForMap() {
     // Simple query without orderBy to avoid index requirements
     return _storiesCollection.snapshots().map((snapshot) {
       final stories = snapshot.docs
           .map((doc) => Story.fromFirestore(doc))
-          .where((story) => story.isActive && !story.isExpired)
+          .where((story) => story.isActive && !story.isExpired && story.isPublic)
           .toList();
 
       // Sort client-side by timestamp descending

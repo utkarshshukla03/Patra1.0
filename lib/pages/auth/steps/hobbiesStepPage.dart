@@ -92,28 +92,18 @@ class _HobbiesStepPageState extends State<HobbiesStepPage>
     return GestureDetector(
       onTap: () => _toggleHobby(hobby['name']),
       child: AnimatedContainer(
-        duration: Duration(milliseconds: 200),
-        margin: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        duration: const Duration(milliseconds: 200),
+        margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
           color: isSelected
-              ? hobby['color'].withOpacity(0.1)
-              : Colors.grey.withOpacity(0.05),
+              ? const Color(0xFFB5735A)
+              : const Color(0xFFF3EFE9),
           borderRadius: BorderRadius.circular(25),
           border: Border.all(
-            color: isSelected ? hobby['color'] : Colors.grey.withOpacity(0.3),
-            width: isSelected ? 2 : 1,
+            color: isSelected ? const Color(0xFFB5735A) : const Color(0xFFE5DFD5),
+            width: 1.0,
           ),
-          boxShadow: isSelected
-              ? [
-                  BoxShadow(
-                    color: hobby['color'].withOpacity(0.2),
-                    spreadRadius: 1,
-                    blurRadius: 8,
-                    offset: Offset(0, 2),
-                  ),
-                ]
-              : [],
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -121,13 +111,13 @@ class _HobbiesStepPageState extends State<HobbiesStepPage>
             Icon(
               hobby['icon'],
               size: 20,
-              color: isSelected ? hobby['color'] : Colors.grey[600],
+              color: isSelected ? Colors.white : const Color(0xFF1A1A1A),
             ),
-            SizedBox(width: 8),
+            const SizedBox(width: 8),
             Text(
               hobby['name'],
               style: TextStyle(
-                color: isSelected ? hobby['color'] : Colors.grey[700],
+                color: isSelected ? Colors.white : const Color(0xFF1A1A1A),
                 fontSize: 16,
                 fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
               ),
@@ -142,193 +132,194 @@ class _HobbiesStepPageState extends State<HobbiesStepPage>
   Widget build(BuildContext context) {
     return FadeTransition(
       opacity: _fadeAnimation,
-      child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 25.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            SizedBox(height: 40),
-
-            // Back button
-            GestureDetector(
-              onTap: widget.onBack,
-              child: Container(
-                padding: EdgeInsets.all(10),
-                child: Icon(
-                  Icons.arrow_back_ios,
-                  color: Colors.grey[600],
-                  size: 24,
-                ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: constraints.maxHeight,
               ),
-            ),
+              child: IntrinsicHeight(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 25.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 20),
 
-            SizedBox(height: 40),
-
-            // Heading
-            Text(
-              'What excites you outside of work?',
-              style: TextStyle(
-                fontSize: 32,
-                fontWeight: FontWeight.bold,
-                color: Colors.grey[800],
-                height: 1.3,
-              ),
-            ),
-
-            SizedBox(height: 15),
-
-            Text(
-              selectedHobbies.isEmpty
-                  ? 'Choose what makes you unique. Select up to 10 hobbies.'
-                  : '${selectedHobbies.length}/10 selected. Great choices!',
-              style: TextStyle(
-                fontSize: 16,
-                color: selectedHobbies.isEmpty
-                    ? Colors.grey[600]
-                    : Colors.pink[600],
-                height: 1.4,
-                fontWeight: selectedHobbies.isEmpty
-                    ? FontWeight.normal
-                    : FontWeight.w500,
-              ),
-            ),
-
-            SizedBox(height: 40),
-
-            // Hobbies grid
-            Expanded(
-              child: SingleChildScrollView(
-                child: Wrap(
-                  children: trendingHobbies
-                      .map((hobby) => _buildHobbyChip(hobby))
-                      .toList(),
-                ),
-              ),
-            ),
-
-            // Selected hobbies preview (if any selected)
-            if (selectedHobbies.isNotEmpty) ...[
-              Container(
-                margin: EdgeInsets.only(bottom: 20),
-                padding: EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.pink.withOpacity(0.05),
-                  borderRadius: BorderRadius.circular(15),
-                  border: Border.all(color: Colors.pink.withOpacity(0.2)),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.favorite,
-                          color: Colors.pink,
-                          size: 20,
+                      // Back button
+                      GestureDetector(
+                        onTap: widget.onBack,
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          child: Icon(
+                            Icons.arrow_back_ios,
+                            color: Colors.grey[600],
+                            size: 24,
+                          ),
                         ),
-                        SizedBox(width: 10),
-                        Text(
-                          'Your Selected Interests',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            color: Colors.pink[700],
+                      ),
+
+                      const SizedBox(height: 20),
+
+                      // Heading
+                      Text(
+                        'What excites you outside of work?',
+                        style: TextStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.grey[800],
+                          height: 1.3,
+                        ),
+                      ),
+
+                      const SizedBox(height: 15),
+
+                      Text(
+                        selectedHobbies.isEmpty
+                            ? 'Choose what makes you unique. Select up to 10 hobbies.'
+                            : '${selectedHobbies.length}/10 selected. Great choices!',
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: selectedHobbies.isEmpty
+                              ? Colors.grey[600]
+                              : const Color(0xFFB5735A),
+                          height: 1.4,
+                          fontWeight: selectedHobbies.isEmpty
+                              ? FontWeight.normal
+                              : FontWeight.w500,
+                        ),
+                      ),
+
+                      const SizedBox(height: 30),
+
+                      // Hobbies grid
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: Wrap(
+                            children: trendingHobbies
+                                .map((hobby) => _buildHobbyChip(hobby))
+                                .toList(),
+                          ),
+                        ),
+                      ),
+
+                      const SizedBox(height: 15),
+
+                      // Selected hobbies preview (if any selected)
+                      if (selectedHobbies.isNotEmpty) ...[
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 20),
+                          padding: const EdgeInsets.all(20),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFB5735A).withOpacity(0.05),
+                            borderRadius: BorderRadius.circular(15),
+                            border: Border.all(color: const Color(0xFFB5735A).withOpacity(0.2)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Row(
+                                children: [
+                                  Icon(
+                                    Icons.favorite,
+                                    color: Color(0xFFB5735A),
+                                    size: 20,
+                                  ),
+                                  SizedBox(width: 10),
+                                  Text(
+                                    'Your Selected Interests',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      color: Color(0xFFB5735A),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                selectedHobbies.join(' • '),
+                                style: const TextStyle(
+                                  color: Color(0xFFB5735A),
+                                  fontSize: 14,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
-                    ),
-                    SizedBox(height: 10),
-                    Text(
-                      selectedHobbies.join(' • '),
-                      style: TextStyle(
-                        color: Colors.pink[600],
-                        fontSize: 14,
-                        height: 1.4,
+
+                      // Continue or Skip buttons
+                      Row(
+                        children: [
+                          // Skip button
+                          Expanded(
+                            flex: 1,
+                            child: GestureDetector(
+                              onTap: () => widget.onNext([]), // Skip with empty list
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                decoration: BoxDecoration(
+                                  border: Border.all(color: Colors.grey.withOpacity(0.3)),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    'Skip',
+                                    style: TextStyle(
+                                      color: Colors.grey[600],
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+
+                          const SizedBox(width: 15),
+
+                          // Continue button
+                          Expanded(
+                            flex: 2,
+                            child: GestureDetector(
+                              onTap: _proceedToNext,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                decoration: BoxDecoration(
+                                  color: selectedHobbies.isNotEmpty
+                                      ? const Color(0xFFB5735A)
+                                      : Colors.grey[300],
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    selectedHobbies.isNotEmpty
+                                        ? 'Continue'
+                                        : 'Choose Some!',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 18,
+                                      fontWeight: FontWeight.bold,
+                                      letterSpacing: 1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
-                    ),
-                  ],
+
+                      const SizedBox(height: 30),
+                    ],
+                  ),
                 ),
               ),
-            ],
-
-            // Continue or Skip buttons
-            Row(
-              children: [
-                // Skip button
-                Expanded(
-                  flex: 1,
-                  child: GestureDetector(
-                    onTap: () => widget.onNext([]), // Skip with empty list
-                    child: Container(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: Colors.grey.withOpacity(0.3)),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Center(
-                        child: Text(
-                          'Skip',
-                          style: TextStyle(
-                            color: Colors.grey[600],
-                            fontSize: 16,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-
-                SizedBox(width: 15),
-
-                // Continue button
-                Expanded(
-                  flex: 2,
-                  child: GestureDetector(
-                    onTap: _proceedToNext,
-                    child: Container(
-                      padding: EdgeInsets.symmetric(vertical: 16),
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: selectedHobbies.isNotEmpty
-                              ? [Colors.pink, Colors.pink.shade700]
-                              : [Colors.grey[400]!, Colors.grey[500]!],
-                          begin: Alignment.centerLeft,
-                          end: Alignment.centerRight,
-                        ),
-                        borderRadius: BorderRadius.circular(20),
-                        boxShadow: selectedHobbies.isNotEmpty
-                            ? [
-                                BoxShadow(
-                                  color: Colors.pink.withOpacity(0.3),
-                                  spreadRadius: 2,
-                                  blurRadius: 10,
-                                  offset: Offset(0, 3),
-                                ),
-                              ]
-                            : [],
-                      ),
-                      child: Center(
-                        child: Text(
-                          selectedHobbies.isNotEmpty
-                              ? 'Continue'
-                              : 'Choose Some!',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                            letterSpacing: 1,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
             ),
-
-            SizedBox(height: 30),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

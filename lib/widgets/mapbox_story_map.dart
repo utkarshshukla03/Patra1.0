@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_map/flutter_map.dart';
+import 'package:flutter_map_cancellable_tile_provider/flutter_map_cancellable_tile_provider.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:geolocator/geolocator.dart';
 import 'dart:async';
@@ -203,6 +204,8 @@ class _MapboxStoryMapState extends State<MapboxStoryMap>
                 urlTemplate: _currentTileUrl,
                 userAgentPackageName: 'com.example.patra_initial',
                 maxZoom: 18,
+                tileProvider: CancellableNetworkTileProvider(),
+                retinaMode: RetinaMode.isHighDensity(context),
               ),
               CircleLayer(circles: _heatCircles),
               MarkerLayer(markers: _markers),

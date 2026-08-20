@@ -195,19 +195,21 @@ class _ShareProfileState extends State<ShareProfile>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: const Color(0xFFFCFAF6), // Match warm cream background
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: const Color(0xFFFCFAF6),
         elevation: 0,
+        centerTitle: true,
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
+          icon: const Icon(Icons.arrow_back, color: Color(0xFF1A1A1A)),
           onPressed: () => Navigator.pop(context),
         ),
         title: const Text(
           'Share Profile',
           style: TextStyle(
-            color: Colors.black,
-            fontSize: 22,
+            fontFamily: 'Ginger',
+            color: Color(0xFF1A1A1A), // Charcoal
+            fontSize: 24,
             fontWeight: FontWeight.bold,
           ),
         ),
@@ -215,13 +217,13 @@ class _ShareProfileState extends State<ShareProfile>
           Container(
             margin: const EdgeInsets.only(right: 16),
             decoration: BoxDecoration(
-              color: Colors.pink.shade50,
+              color: const Color(0xFFFBF1EE), // Soft pastel terracotta
               borderRadius: BorderRadius.circular(12),
             ),
             child: IconButton(
-              icon: Icon(
+              icon: const Icon(
                 Icons.qr_code_scanner,
-                color: Colors.pink.shade600,
+                color: Color(0xFFB5735A), // Classic Terracotta
                 size: 28,
               ),
               onPressed: _openQRScanner,
@@ -240,7 +242,7 @@ class _ShareProfileState extends State<ShareProfile>
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           CircularProgressIndicator(
-            valueColor: AlwaysStoppedAnimation<Color>(Colors.pink),
+            valueColor: AlwaysStoppedAnimation<Color>(Color(0xFFB5735A)), // Terracotta Progress Bar
           ),
           SizedBox(height: 16),
           Text(
@@ -277,9 +279,11 @@ class _ShareProfileState extends State<ShareProfile>
               Text(
                 'Share Your Profile',
                 style: TextStyle(
+                  fontFamily: 'Ginger',
                   fontSize: 28,
                   fontWeight: FontWeight.bold,
-                  color: Colors.grey.shade800,
+                  color: const Color(0xFF1A1A1A), // Charcoal
+                  letterSpacing: -0.5,
                 ),
               ),
               const SizedBox(height: 8),
@@ -287,8 +291,9 @@ class _ShareProfileState extends State<ShareProfile>
                 'Let others scan this code to send you a like request',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  fontSize: 16,
+                  fontSize: 15,
                   color: Colors.grey.shade600,
+                  height: 1.4,
                 ),
               ),
 
@@ -329,14 +334,18 @@ class _ShareProfileState extends State<ShareProfile>
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(24),
+                border: Border.all(
+                  color: const Color(0xFFE5DFD5), // Subtle boundary border
+                  width: 1.0,
+                ),
                 boxShadow: [
                   BoxShadow(
-                    color: Colors.black.withOpacity(0.1),
+                    color: Colors.black.withOpacity(0.04), // Softer premium shadow
                     blurRadius: 20,
                     offset: const Offset(0, 10),
                   ),
                   BoxShadow(
-                    color: Colors.pink.withOpacity(0.1),
+                    color: const Color(0xFFB5735A).withOpacity(0.08), // Terracotta subtle glow
                     blurRadius: 40,
                     offset: const Offset(0, 20),
                   ),
@@ -352,8 +361,8 @@ class _ShareProfileState extends State<ShareProfile>
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(16),
                       border: Border.all(
-                        color: Colors.pink.shade100,
-                        width: 2,
+                        color: const Color(0xFFE5DFD5), // Clean warm grey border
+                        width: 1.5,
                       ),
                     ),
                     child: ClipRRect(
@@ -362,7 +371,7 @@ class _ShareProfileState extends State<ShareProfile>
                         data: _userQRData!,
                         size: 276,
                         backgroundColor: Colors.white,
-                        foregroundColor: Colors.grey.shade800,
+                        foregroundColor: const Color(0xFF1A1A1A), // Charcoal foreground
                         errorCorrectionLevel: QrErrorCorrectLevel.M,
                       ),
                     ),
@@ -376,12 +385,12 @@ class _ShareProfileState extends State<ShareProfile>
                       color: Colors.white,
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: Colors.pink.shade200,
+                        color: const Color(0xFFB5735A), // Classic Terracotta instead of pink
                         width: 3,
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.black.withOpacity(0.2),
+                          color: Colors.black.withOpacity(0.15),
                           blurRadius: 10,
                           offset: const Offset(0, 4),
                         ),
@@ -393,10 +402,10 @@ class _ShareProfileState extends State<ShareProfile>
                         fit: BoxFit.cover,
                         errorBuilder: (context, error, stackTrace) {
                           return Container(
-                            color: Colors.pink.shade100,
-                            child: Icon(
+                            color: const Color(0xFFFBF1EE), // Soft pastel terracotta
+                            child: const Icon(
                               Icons.person,
-                              color: Colors.pink.shade400,
+                              color: Color(0xFFB5735A), // Classic Terracotta
                               size: 40,
                             ),
                           );
@@ -417,16 +426,27 @@ class _ShareProfileState extends State<ShareProfile>
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: const Color(0xFFE5DFD5), // Subtle border
+          width: 1.0,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withOpacity(0.04), // Softer premium shadow
+            spreadRadius: 0,
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       child: Row(
         children: [
           CircleAvatar(
             radius: 30,
             backgroundImage: NetworkImage(_userData!['photo']),
-            backgroundColor: Colors.pink.shade100,
+            backgroundColor: const Color(0xFFFBF1EE), // Soft pastel terracotta background
           ),
           const SizedBox(width: 16),
           Expanded(
@@ -438,7 +458,7 @@ class _ShareProfileState extends State<ShareProfile>
                   style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.bold,
-                    color: Colors.black,
+                    color: Color(0xFF1A1A1A), // Charcoal
                   ),
                 ),
                 Text(
@@ -470,23 +490,28 @@ class _ShareProfileState extends State<ShareProfile>
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: Colors.pink.shade50,
-        borderRadius: BorderRadius.circular(16),
+        color: const Color(0xFFFBF1EE), // Premium soft terracotta/peach tint background
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(
+          color: const Color(0xFFE5DFD5), // Subtle border
+          width: 1.0,
+        ),
       ),
       child: Column(
         children: [
-          Icon(
+          const Icon(
             Icons.info_outline,
-            color: Colors.pink.shade600,
+            color: Color(0xFFB5735A), // Classic Terracotta
             size: 24,
           ),
           const SizedBox(height: 12),
-          Text(
+          const Text(
             'How it works',
             style: TextStyle(
+              fontFamily: 'Ginger',
               fontSize: 18,
               fontWeight: FontWeight.bold,
-              color: Colors.pink.shade700,
+              color: Color(0xFF1A1A1A), // Charcoal
             ),
           ),
           const SizedBox(height: 12),
@@ -498,8 +523,8 @@ class _ShareProfileState extends State<ShareProfile>
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 14,
-              color: Colors.pink.shade600,
-              height: 1.4,
+              color: Colors.grey.shade700, // Better contrast read
+              height: 1.5,
             ),
           ),
         ],

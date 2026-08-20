@@ -101,6 +101,7 @@ class LikeService {
 
       // Create match document
       final matchData = {
+        'users': [userId1, userId2], // For index-efficient queries
         'user1Id': userId1,
         'user2Id': userId2,
         'matchedAt': FieldValue.serverTimestamp(),
@@ -396,5 +397,58 @@ class LikeService {
       age--;
     }
     return age;
+  }
+
+  // Get all user IDs that the current user has already swiped on (liked, super liked, or disliked)
+  // This reduces database queries from O(N) where N is all users in database to exactly 1 batch operation!
+  static Future<Set<String>> getSwipedUserIds() async {
+    try {
+      final currentUser = _auth.currentUser;
+      if (currentUser == null) return {};
+
+      final String currentUserId = currentUser.uid;
+
+      // Fetch all three lists in parallel (exactly 3 queries total!)
+      final results = await Future.wait([
+        _firestore
+            .collection('likes')
+            .where('fromUserId', isEqualTo: currentUserId)
+            .get(),
+        _firestore
+            .collection('super_likes')
+            .where('fromUserId', isEqualTo: currentUserId)
+            .get(),
+        _firestore
+            .collection('dislikes')
+            .where('fromUserId', isEqualTo: currentUserId)
+            .get(),
+      ]);
+
+      final Set<String> swipedUserIds = {};
+
+      // Parse likes
+      for (var doc in results[0].docs) {
+        final toId = doc.data()['toUserId'];
+        if (toId != null) swipedUserIds.add(toId.toString());
+      }
+
+      // Parse super likes
+      for (var doc in results[1].docs) {
+        final toId = doc.data()['toUserId'];
+        if (toId != null) swipedUserIds.add(toId.toString());
+      }
+
+      // Parse dislikes
+      for (var doc in results[2].docs) {
+        final toId = doc.data()['toUserId'];
+        if (toId != null) swipedUserIds.add(toId.toString());
+      }
+
+      print('📊 LikeService Optimization: Retrieved ${swipedUserIds.length} already swiped user IDs in a single batch.');
+      return swipedUserIds;
+    } catch (e) {
+      print('❌ Error fetching swiped user IDs in LikeService: $e');
+      return {};
+    }
   }
 }

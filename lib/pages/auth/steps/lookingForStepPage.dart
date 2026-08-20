@@ -84,199 +84,203 @@ class _LookingForStepPageState extends State<LookingForStepPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
-      body: SingleChildScrollView(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            minHeight: MediaQuery.of(context).size.height,
-          ),
-          child: IntrinsicHeight(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24.0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(height: 20),
+      backgroundColor: Colors.transparent,
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          return SingleChildScrollView(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minHeight: constraints.maxHeight,
+              ),
+              child: IntrinsicHeight(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 20),
 
-                  // Header
-                  Text(
-                    'I\'m looking for',
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black87,
-                    ),
-                  ),
+                      // Header
+                      const Text(
+                        'I\'m looking for',
+                        style: TextStyle(
+                          fontSize: 32,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.black87,
+                        ),
+                      ),
 
-                  SizedBox(height: 8),
+                      const SizedBox(height: 8),
 
-                  Text(
-                    'What kind of connection are you seeking? You can choose multiple options',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Colors.grey[600],
-                      height: 1.4,
-                    ),
-                  ),
+                      Text(
+                        'What kind of connection are you seeking? You can choose multiple options',
+                        style: TextStyle(
+                          fontSize: 16,
+                          color: Colors.grey[600],
+                          height: 1.4,
+                        ),
+                      ),
 
-                  SizedBox(height: 40),
+                      const SizedBox(height: 40),
 
-                  // Looking For Options - Chip Style
-                  Expanded(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        children: [
-                          Wrap(
-                            spacing: 12,
-                            runSpacing: 12,
-                            children: lookingForOptions.map((option) {
-                              final isSelected =
-                                  selectedPreferences.contains(option['value']);
-                              return GestureDetector(
-                                onTap: () => _togglePreference(option['value']),
-                                child: Container(
-                                  padding: EdgeInsets.symmetric(
-                                      horizontal: 16, vertical: 12),
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? option['color']
-                                        : Colors.grey[100],
-                                    borderRadius: BorderRadius.circular(25),
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? option['color']
-                                          : Colors.grey[300]!,
-                                      width: 1.5,
-                                    ),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(
-                                        option['icon'],
+                      // Looking For Options - Chip Style
+                      Expanded(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            children: [
+                              Wrap(
+                                spacing: 12,
+                                runSpacing: 12,
+                                children: lookingForOptions.map((option) {
+                                  final isSelected =
+                                      selectedPreferences.contains(option['value']);
+                                  return GestureDetector(
+                                    onTap: () => _togglePreference(option['value']),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 16, vertical: 12),
+                                      decoration: BoxDecoration(
                                         color: isSelected
-                                            ? Colors.white
-                                            : option['color'],
-                                        size: 18,
-                                      ),
-                                      SizedBox(width: 6),
-                                      Text(
-                                        option['description'],
-                                        style: TextStyle(
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.w600,
+                                            ? const Color(0xFFB5735A)
+                                            : const Color(0xFFF3EFE9),
+                                        borderRadius: BorderRadius.circular(25),
+                                        border: Border.all(
                                           color: isSelected
-                                              ? Colors.white
-                                              : Colors.black87,
+                                              ? const Color(0xFFB5735A)
+                                              : const Color(0xFFE5DFD5),
+                                          width: 1.0,
                                         ),
                                       ),
-                                    ],
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            option['icon'],
+                                            color: isSelected
+                                                ? Colors.white
+                                                : const Color(0xFF1A1A1A),
+                                            size: 18,
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Text(
+                                            option['description'],
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                              color: isSelected
+                                                  ? Colors.white
+                                                  : const Color(0xFF1A1A1A),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+
+                              const SizedBox(height: 20),
+
+                              // Selection count indicator
+                              if (selectedPreferences.isNotEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 16, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFB5735A).withOpacity(0.1),
+                                    borderRadius: BorderRadius.circular(20),
+                                  ),
+                                  child: Text(
+                                    selectedPreferences.length == 1 &&
+                                            selectedPreferences.contains('Open')
+                                        ? 'Open to all connections'
+                                        : '${selectedPreferences.length} option${selectedPreferences.length == 1 ? '' : 's'} selected',
+                                    style: const TextStyle(
+                                      fontSize: 14,
+                                      color: Color(0xFFB5735A),
+                                      fontWeight: FontWeight.w500,
+                                    ),
                                   ),
                                 ),
-                              );
-                            }).toList(),
+                            ],
                           ),
+                        ),
+                      ),
 
-                          SizedBox(height: 20),
+                      const SizedBox(height: 20),
 
-                          // Selection count indicator
-                          if (selectedPreferences.isNotEmpty)
-                            Container(
-                              padding: EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: Colors.pink.withOpacity(0.1),
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Text(
-                                selectedPreferences.length == 1 &&
-                                        selectedPreferences.contains('Open')
-                                    ? 'Open to all connections'
-                                    : '${selectedPreferences.length} option${selectedPreferences.length == 1 ? '' : 's'} selected',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  color: Colors.pink,
-                                  fontWeight: FontWeight.w500,
+                      // Navigation Buttons
+                      Row(
+                        children: [
+                          // Back Button
+                          Expanded(
+                            flex: 1,
+                            child: GestureDetector(
+                              onTap: widget.onBack,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                decoration: BoxDecoration(
+                                  color: Colors.grey[100],
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: Colors.grey[300]!),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    'Back',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                      color: Colors.grey[700],
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
+                          ),
+
+                          const SizedBox(width: 16),
+
+                          // Continue Button
+                          Expanded(
+                            flex: 2,
+                            child: GestureDetector(
+                              onTap: selectedPreferences.isNotEmpty
+                                  ? () => widget.onNext(selectedPreferences)
+                                  : null,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                decoration: BoxDecoration(
+                                  color: selectedPreferences.isNotEmpty
+                                      ? const Color(0xFFB5735A)
+                                      : Colors.grey[300],
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Center(
+                                  child: Text(
+                                    'Continue',
+                                    style: TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
+                                      color: selectedPreferences.isNotEmpty
+                                          ? Colors.white
+                                          : Colors.grey[600],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
                         ],
                       ),
-                    ),
-                  ),
 
-                  SizedBox(height: 20),
-
-                  // Navigation Buttons
-                  Row(
-                    children: [
-                      // Back Button
-                      Expanded(
-                        flex: 1,
-                        child: GestureDetector(
-                          onTap: widget.onBack,
-                          child: Container(
-                            padding: EdgeInsets.symmetric(vertical: 16),
-                            decoration: BoxDecoration(
-                              color: Colors.grey[100],
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: Colors.grey[300]!),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'Back',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.grey[700],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-
-                      SizedBox(width: 16),
-
-                      // Continue Button
-                      Expanded(
-                        flex: 2,
-                        child: GestureDetector(
-                          onTap: selectedPreferences.isNotEmpty
-                              ? () => widget.onNext(selectedPreferences)
-                              : null,
-                          child: Container(
-                            padding: EdgeInsets.symmetric(vertical: 16),
-                            decoration: BoxDecoration(
-                              color: selectedPreferences.isNotEmpty
-                                  ? Colors.pink
-                                  : Colors.grey[300],
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'Continue',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: selectedPreferences.isNotEmpty
-                                      ? Colors.white
-                                      : Colors.grey[600],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                      const SizedBox(height: 32),
                     ],
                   ),
-
-                  SizedBox(height: 32),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
+          );
+        },
       ),
     );
   }

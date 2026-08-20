@@ -12,6 +12,12 @@ class LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
+  // Hinge-inspired color palette
+  static const Color _hingePrimary = Color(0xFF1A1A1A);
+  static const Color _hingeBackground = Color(0xFFF5F0E8);
+  static const Color _hingeAccent = Color(0xFFB5735A);
+  static const Color _hingeRose = Color(0xFFD4736E);
+
   final TextEditingController _emailController = TextEditingController();
   final TextEditingController _passwordController = TextEditingController();
   bool _isloading = false;
@@ -57,15 +63,20 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       CurvedAnimation(
           parent: _passwordShakeController, curve: Curves.elasticIn),
     );
+
+    // Run connectivity check once instead of on every rebuild.
+    AuthMethods().testFirebaseConnection().then((result) {
+      print(result);
+    });
   }
 
   @override
   void dispose() {
-    super.dispose();
     _emailController.dispose();
     _passwordController.dispose();
     _emailShakeController.dispose();
     _passwordShakeController.dispose();
+    super.dispose();
   }
 
   void _shakeEmailField(String errorMessage) {
@@ -157,14 +168,14 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       Navigator.of(context).pushReplacement(MaterialPageRoute(
         builder: (context) => MainNavigationWrapper(),
       ));
-    } else {
       // Handle specific error types with precise field animations
       if (res.contains("No user found with this email") ||
+          res.contains("No user found with this username") ||
           res.contains("Please enter a valid email address") ||
           res.contains("Please use your thapar.edu") ||
           res.contains("invalid-email") ||
           res.contains("User profile not found")) {
-        // Email-specific errors
+        // Email or Username specific errors
         _shakeEmailField(res);
       } else if (res.contains("Incorrect password") ||
           res.contains("wrong-password")) {
@@ -172,22 +183,20 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         _shakePasswordField(res);
       } else if (res.contains("Invalid email or password") ||
           res.contains("invalid-credential")) {
-        // This error means either email or password is wrong, but we can't tell which
-        // Let's check if the email format is valid first
-        String email = _emailController.text.trim();
-        if (email.isEmpty ||
-            !email.contains('@') ||
-            (!email.endsWith('@thapar.edu') && !email.endsWith('@thapr.edu'))) {
-          // Email format is wrong
+        // This error means either email/username or password is wrong
+        String input = _emailController.text.trim();
+        if (input.isEmpty) {
+          _shakeEmailField("Please enter your email or username");
+        } else if (input.contains('@') && !input.endsWith('@thapar.edu') && !input.endsWith('@thapr.edu')) {
           _shakeEmailField("Please enter a valid @thapar.edu email address");
         } else {
-          // Email format is correct, so password is likely wrong
+          // Input format (either username or valid email domain) is correct, so the password is likely wrong
           _shakePasswordField("Incorrect password. Please try again.");
         }
       } else if (res.contains("Please fill in all fields")) {
         // Handle empty fields
         if (_emailController.text.trim().isEmpty) {
-          _shakeEmailField("Email is required");
+          _shakeEmailField("Email or username is required");
         }
         if (_passwordController.text.isEmpty) {
           Future.delayed(Duration(milliseconds: 100), () {
@@ -195,7 +204,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
           });
         }
       } else {
-        // For any other unknown errors, show in email field as it's usually the primary identifier
+        // For any other unknown errors, show in email/username field
         _shakeEmailField(res);
       }
     }
@@ -236,13 +245,8 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    // You can add this to your login page for testing
-    AuthMethods().testFirebaseConnection().then((result) {
-      print(result);
-    });
-
     return Scaffold(
-        backgroundColor: Colors.white,
+        backgroundColor: _hingeBackground,
         body: SafeArea(
           child: SingleChildScrollView(
               child: Center(
@@ -257,7 +261,8 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                 style: TextStyle(
                     fontSize: 50.0,
                     fontFamily: 'Ginger',
-                    fontWeight: FontWeight.bold),
+                  color: _hingePrimary,
+                  fontWeight: FontWeight.bold),
               ),
               // SizedBox(height: 10),
 
@@ -333,7 +338,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                                 prefixIcon: Icon(Icons.email_outlined,
                                     color: _hasEmailError
                                         ? Colors.red
-                                        : Colors.grey[600]),
+                                    : _hingePrimary.withOpacity(0.7)),
                                 contentPadding: EdgeInsets.symmetric(
                                     horizontal: 20, vertical: 15),
                               ),
@@ -398,7 +403,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                                 prefixIcon: Icon(Icons.lock_outline,
                                     color: _hasPasswordError
                                         ? Colors.red
-                                        : Colors.grey[600]),
+                                    : _hingePrimary.withOpacity(0.7)),
                                 contentPadding: EdgeInsets.symmetric(
                                     horizontal: 20, vertical: 15),
                                 suffixIcon: IconButton(
@@ -408,7 +413,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                                         : Icons.visibility_off,
                                     color: _hasPasswordError
                                         ? Colors.red
-                                        : Colors.grey[600],
+                                      : _hingePrimary.withOpacity(0.7),
                                   ),
                                   onPressed: () {
                                     setState(() {
@@ -451,7 +456,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                       child: Text(
                         'Forgot Password?',
                         style: TextStyle(
-                          color: Colors.blue,
+                            color: _hingePrimary,
                           fontSize: 14,
                           fontWeight: FontWeight.w500,
                         ),
@@ -472,14 +477,14 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                     padding: EdgeInsets.all(18.0),
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
-                        colors: [Colors.pink, Colors.pink.shade700],
+                        colors: [_hingeAccent, _hingeRose],
                         begin: Alignment.centerLeft,
                         end: Alignment.centerRight,
                       ),
                       borderRadius: BorderRadius.circular(15),
                       boxShadow: [
                         BoxShadow(
-                          color: Colors.pink.withOpacity(0.3),
+                          color: _hingeAccent.withOpacity(0.3),
                           spreadRadius: 2,
                           blurRadius: 10,
                           offset: Offset(0, 3),
@@ -519,12 +524,13 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                       style: TextStyle(
                           // color: Colors.blue,
                           // fontWeight: FontWeight.bold,
+                          color: _hingePrimary.withOpacity(0.9),
                           fontSize: 15)),
                   GestureDetector(
                     onTap: navigateToSignUp,
                     child: Text(' Sign Up',
                         style: TextStyle(
-                            color: Colors.blue,
+                            color: _hingePrimary,
                             fontWeight: FontWeight.bold,
                             fontSize: 15)),
                   )
