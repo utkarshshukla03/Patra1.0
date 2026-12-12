@@ -27,15 +27,15 @@ class Match {
     final data = doc.data() as Map<String, dynamic>;
     return Match(
       id: doc.id,
-      user1Id: data['user1Id'],
-      user2Id: data['user2Id'],
-      matchedAt: (data['matchedAt'] as Timestamp).toDate(),
+      user1Id: data['user1Id'] ?? '',
+      user2Id: data['user2Id'] ?? '',
+      // serverTimestamp() fields are null in the local snapshot until the
+      // write is confirmed, so never hard-cast them.
+      matchedAt: (data['matchedAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
       lastMessage: data['lastMessage'],
-      lastMessageAt: data['lastMessageAt'] != null
-          ? (data['lastMessageAt'] as Timestamp).toDate()
-          : null,
-      user1Data: data['user1Data'] ?? {},
-      user2Data: data['user2Data'] ?? {},
+      lastMessageAt: (data['lastMessageAt'] as Timestamp?)?.toDate(),
+      user1Data: Map<String, dynamic>.from(data['user1Data'] ?? {}),
+      user2Data: Map<String, dynamic>.from(data['user2Data'] ?? {}),
       isActive: data['isActive'] ?? true,
     );
   }

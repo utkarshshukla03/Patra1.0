@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../widgets/user_avatar.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/story.dart';
 import '../services/story_service.dart';
@@ -119,14 +120,9 @@ class _StoryViewerPageState extends State<StoryViewerPage> {
               child: Row(
                 children: [
                   // User Avatar
-                  CircleAvatar(
+                  UserAvatar(
+                    photoUrl: widget.story.userPhoto ?? '',
                     radius: 16,
-                    backgroundImage: widget.story.userPhoto != null
-                        ? NetworkImage(widget.story.userPhoto!)
-                        : null,
-                    child: widget.story.userPhoto == null
-                        ? const Icon(Icons.person, size: 20)
-                        : null,
                   ),
                   const SizedBox(width: 8),
 
@@ -237,6 +233,7 @@ class _StoryViewerPageState extends State<StoryViewerPage> {
               ),
 
             // Location info
+            if (widget.story.location.locationName.isNotEmpty)
             Positioned(
               bottom: 80,
               left: 16,

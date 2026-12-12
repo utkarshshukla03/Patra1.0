@@ -1,10 +1,15 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/chat_message.dart';
 import '../services/chat_service.dart';
+import '../services/matches_service.dart';
+import '../services/safety_service.dart';
 import '../widgets/message_composer.dart';
+import '../widgets/user_avatar.dart';
 import '../utils/text_utils.dart';
 import 'dart:async';
+import '../utils/firestore_logger.dart';
 
 class ChatThreadPage extends StatefulWidget {
   final String matchId;
@@ -30,39 +35,80 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   final TextEditingController _messageController = TextEditingController();
   StreamSubscription<List<ChatMessage>>? _messagesSubscription;
   StreamSubscription<bool>? _typingSubscription;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
+      _matchSubscription;
   bool _isOtherUserTyping = false;
+  bool _isLoading = true;
+  bool _isMatchActive = true;
+  String? _loadError;
   Timer? _typingTimer;
+  DateTime? _lastTypingSentAt;
+
+  String get _currentUserId => FirebaseAuth.instance.currentUser?.uid ?? '';
 
   @override
   void initState() {
     super.initState();
     _loadMessages();
-    _markMessagesAsRead();
     _listenToTypingIndicator();
+    _listenToMatchStatus();
   }
 
   void _loadMessages() {
     // Set up real-time message listener
     _messagesSubscription = ChatService.getMessages(widget.matchId).listen(
       (messages) {
+        if (!mounted) return;
+        final hadMessages = _messages.length;
         setState(() {
           _messages = messages;
+          _isLoading = false;
+          _loadError = null;
         });
-        // Scroll to bottom when new messages arrive
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_scrollController.hasClients) {
-            _scrollController.animateTo(
-              _scrollController.position.maxScrollExtent,
-              duration: const Duration(milliseconds: 300),
-              curve: Curves.easeOut,
-            );
-          }
-        });
+
+        // Mark incoming messages as read while the thread is open.
+        if (messages.any((m) => m.senderId != _currentUserId && !m.isRead)) {
+          _markMessagesAsRead();
+        }
+
+        // Only scroll when something new arrived.
+        if (messages.length > hadMessages) _scrollToBottom();
       },
       onError: (error) {
         print('❌ Error loading messages: $error');
+        if (!mounted) return;
+        setState(() {
+          _isLoading = false;
+          _loadError = 'Could not load messages.';
+        });
       },
     );
+  }
+
+  void _listenToMatchStatus() {
+    _matchSubscription = FirebaseFirestore.instance
+        .collection('matches')
+        .doc(widget.matchId)
+        .loggedSnapshots()
+        .listen((doc) {
+      if (!mounted) return;
+      final isActive = doc.exists && (doc.data()?['isActive'] ?? true) == true;
+      if (isActive != _isMatchActive) {
+        setState(() => _isMatchActive = isActive);
+      }
+    }, onError: (_) {});
+  }
+
+  void _scrollToBottom() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_scrollController.hasClients) {
+        _scrollController.animateTo(
+          _scrollController.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 300),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   void _markMessagesAsRead() {
@@ -73,25 +119,26 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   }
 
   void _listenToTypingIndicator() {
-    _typingSubscription = ChatService.getTypingIndicator(widget.matchId, widget.otherUserId).listen(
+    _typingSubscription =
+        ChatService.getTypingIndicator(widget.matchId, widget.otherUserId)
+            .listen(
       (isTyping) {
+        if (!mounted || isTyping == _isOtherUserTyping) return;
         setState(() {
           _isOtherUserTyping = isTyping;
         });
       },
+      onError: (_) {},
     );
   }
 
   Future<void> _sendMessage(String content, MessageType type) async {
-    if (content.trim().isEmpty) return;
+    if (content.trim().isEmpty || !_isMatchActive) return;
 
     // Clear the text field immediately for better UX
     _messageController.clear();
+    _stopTyping();
 
-    // Stop typing indicator
-    await ChatService.sendTypingIndicator(widget.matchId, widget.otherUserId, false);
-
-    // Send the message
     final success = await ChatService.sendMessage(
       matchId: widget.matchId,
       receiverId: widget.otherUserId,
@@ -99,28 +146,112 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       type: type,
     );
 
-    if (!success) {
-      // Show error message if sending failed
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('❌ Failed to send message. Try again.'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
+    if (!success && mounted) {
+      // Give the text back so it isn't lost.
+      _messageController.text = content;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Failed to send message. Try again.'),
+          backgroundColor: Colors.red,
+        ),
+      );
     }
+  }
 
-    // Scroll to bottom
-    Future.delayed(const Duration(milliseconds: 100), () {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
+  Future<void> _confirmUnmatch() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Unmatch ${TextUtils.formatUsername(widget.otherUserName)}?'),
+        content: const Text(
+            'You will no longer be able to message each other. This can\'t be undone.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Unmatch', style: TextStyle(color: Colors.red))),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final success = await MatchesService.unmatch(widget.matchId);
+    if (!mounted) return;
+    if (success) {
+      Navigator.pop(context);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not unmatch. Try again.')),
+      );
+    }
+  }
+
+  Future<void> _confirmBlock() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Block ${TextUtils.formatUsername(widget.otherUserName)}?'),
+        content: const Text(
+            'They won\'t be able to see you or message you, and you won\'t see them anywhere in Patra.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Block', style: TextStyle(color: Colors.red))),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    final success = await SafetyService.blockUser(widget.otherUserId,
+        matchId: widget.matchId);
+    if (!mounted) return;
+    if (success) {
+      Navigator.pop(context);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not block. Try again.')),
+      );
+    }
+  }
+
+  Future<void> _showReportSheet() async {
+    final reason = await showModalBottomSheet<String>(
+      context: context,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Why are you reporting this person?',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+            ),
+            for (final reason in SafetyService.reportReasons)
+              ListTile(
+                title: Text(reason),
+                onTap: () => Navigator.pop(context, reason),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (reason == null) return;
+    final success = await SafetyService.reportUser(
+      reportedUserId: widget.otherUserId,
+      reason: reason,
+      matchId: widget.matchId,
+    );
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(success
+            ? 'Thanks for letting us know. Our team will review this.'
+            : 'Could not send report. Try again.'),
+      ),
+    );
   }
 
   String _formatTime(DateTime dateTime) {
@@ -142,56 +273,45 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
         ),
         title: Row(
           children: [
-            CircleAvatar(
-              radius: 20,
-              backgroundImage: NetworkImage(widget.otherUserPhoto),
-            ),
+            UserAvatar(photoUrl: widget.otherUserPhoto, radius: 20),
             const SizedBox(width: 12),
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    TextUtils.formatUsername(widget.otherUserName),
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.black,
-                    ),
-                  ),
-                  Text(
-                    'Active now',
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.green.shade600,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
+              child: Text(
+                TextUtils.formatUsername(widget.otherUserName),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black,
+                ),
               ),
             ),
           ],
         ),
         actions: [
-          IconButton(
-            icon: Icon(Icons.videocam_outlined, color: Colors.grey.shade600),
-            onPressed: () {
-              // Mock video call
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                    content: Text('Video call feature coming soon!')),
-              );
+          PopupMenuButton<String>(
+            icon: Icon(Icons.more_vert, color: Colors.grey.shade700),
+            tooltip: 'Safety options',
+            onSelected: (value) {
+              switch (value) {
+                case 'unmatch':
+                  _confirmUnmatch();
+                  break;
+                case 'block':
+                  _confirmBlock();
+                  break;
+                case 'report':
+                  _showReportSheet();
+                  break;
+              }
             },
-          ),
-          IconButton(
-            icon: Icon(Icons.phone_outlined, color: Colors.grey.shade600),
-            onPressed: () {
-              // Mock phone call
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                    content: Text('Voice call feature coming soon!')),
-              );
-            },
+            itemBuilder: (context) => [
+              if (_isMatchActive)
+                const PopupMenuItem(value: 'unmatch', child: Text('Unmatch')),
+              const PopupMenuItem(value: 'block', child: Text('Block')),
+              const PopupMenuItem(value: 'report', child: Text('Report')),
+            ],
           ),
         ],
       ),
@@ -228,7 +348,13 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
 
           // Messages list
           Expanded(
-            child: ListView.builder(
+            child: _isLoading
+                ? const Center(child: CircularProgressIndicator())
+                : _loadError != null
+                    ? Center(
+                        child: Text(_loadError!,
+                            style: TextStyle(color: Colors.grey.shade600)))
+                    : ListView.builder(
               controller: _scrollController,
               padding: const EdgeInsets.symmetric(horizontal: 16),
               itemCount: _messages.length + (_isOtherUserTyping ? 1 : 0),
@@ -239,12 +365,11 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
                 }
                 
                 final message = _messages[index];
-                final currentUser = FirebaseAuth.instance.currentUser;
-                final isCurrentUser = message.senderId == currentUser?.uid;
+                final isCurrentUser = message.senderId == _currentUserId;
+                // Messages are oldest-first, so compare with the previous one.
                 final showTime = index == 0 ||
-                    _messages[index - 1]
-                            .timestamp
-                            .difference(message.timestamp)
+                    message.timestamp
+                            .difference(_messages[index - 1].timestamp)
                             .inMinutes >
                         5;
 
@@ -258,12 +383,26 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
             ),
           ),
 
-          // Message composer
-          MessageComposer(
-            onSendMessage: _sendMessage,
-            controller: _messageController,
-            onTextChanged: _onTextChanged,
-          ),
+          // Message composer (disabled once the match has ended)
+          if (_isMatchActive)
+            MessageComposer(
+              onSendMessage: _sendMessage,
+              controller: _messageController,
+              onTextChanged: _onTextChanged,
+            )
+          else
+            SafeArea(
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(16),
+                color: Colors.white,
+                child: Text(
+                  'This match has ended. You can no longer send messages.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.grey.shade600),
+                ),
+              ),
+            ),
         ],
       ),
     );
@@ -274,10 +413,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
       margin: const EdgeInsets.only(bottom: 8),
       child: Row(
         children: [
-          CircleAvatar(
-            radius: 16,
-            backgroundImage: NetworkImage(widget.otherUserPhoto),
-          ),
+          UserAvatar(photoUrl: widget.otherUserPhoto, radius: 16),
           const SizedBox(width: 8),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -336,10 +472,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
           if (!isCurrentUser) ...[
-            CircleAvatar(
-              radius: 12,
-              backgroundImage: NetworkImage(widget.otherUserPhoto),
-            ),
+            UserAvatar(photoUrl: widget.otherUserPhoto, radius: 12),
             const SizedBox(width: 8),
           ],
           Flexible(
@@ -367,116 +500,57 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
               child: _buildMessageContent(message, isCurrentUser),
             ),
           ),
-          if (isCurrentUser) ...[
-            const SizedBox(width: 8),
-            CircleAvatar(
-              radius: 12,
-              backgroundColor: Colors.pink.shade100,
-              child: Text(
-                'Y',
-                style: TextStyle(
-                  fontSize: 10,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.pink.shade700,
-                ),
-              ),
-            ),
-          ],
         ],
       ),
     );
   }
 
   Widget _buildMessageContent(ChatMessage message, bool isCurrentUser) {
-    switch (message.type) {
-      case MessageType.text:
-        return Text(
-          message.content,
-          style: TextStyle(
-            color: isCurrentUser ? Colors.white : Colors.black87,
-            fontSize: 16,
-            height: 1.3,
-          ),
-        );
-      case MessageType.image:
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 200,
-              height: 150,
-              decoration: BoxDecoration(
-                color: Colors.grey.shade200,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: const Icon(Icons.image, size: 50),
-            ),
-            if (message.content.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Text(
-                message.content,
-                style: TextStyle(
-                  color: isCurrentUser ? Colors.white : Colors.black87,
-                  fontSize: 14,
-                ),
-              ),
-            ],
-          ],
-        );
-      case MessageType.voice:
-        return Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.play_arrow,
-              color: isCurrentUser ? Colors.white : Colors.pink.shade500,
-            ),
-            const SizedBox(width: 8),
-            Container(
-              width: 100,
-              height: 20,
-              decoration: BoxDecoration(
-                color: isCurrentUser
-                    ? Colors.white.withOpacity(0.3)
-                    : Colors.grey.shade300,
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '0:32',
-              style: TextStyle(
-                color: isCurrentUser ? Colors.white70 : Colors.grey.shade600,
-                fontSize: 12,
-              ),
-            ),
-          ],
-        );
-    }
+    // Only text messages exist today (image/voice aren't implemented), so
+    // everything, including older placeholder messages, renders as text.
+    return Text(
+      message.content,
+      style: TextStyle(
+        color: isCurrentUser ? Colors.white : Colors.black87,
+        fontSize: 16,
+        height: 1.3,
+      ),
+    );
   }
 
   void _onTextChanged(String text) {
-    // Send typing indicator
-    if (text.isNotEmpty) {
-      ChatService.sendTypingIndicator(widget.matchId, widget.otherUserId, true);
-      
-      // Cancel previous timer
-      _typingTimer?.cancel();
-      
-      // Set new timer to stop typing indicator after 2 seconds of inactivity
-      _typingTimer = Timer(const Duration(seconds: 2), () {
-        ChatService.sendTypingIndicator(widget.matchId, widget.otherUserId, false);
-      });
-    } else {
-      ChatService.sendTypingIndicator(widget.matchId, widget.otherUserId, false);
-      _typingTimer?.cancel();
+    if (text.isEmpty) {
+      _stopTyping();
+      return;
     }
+
+    // Throttle: at most one "typing" write every 2 seconds instead of one per
+    // keystroke.
+    final now = DateTime.now();
+    if (_lastTypingSentAt == null ||
+        now.difference(_lastTypingSentAt!) > const Duration(seconds: 2)) {
+      _lastTypingSentAt = now;
+      ChatService.sendTypingIndicator(widget.matchId, widget.otherUserId, true);
+    }
+
+    // Stop the indicator after 3 seconds of inactivity.
+    _typingTimer?.cancel();
+    _typingTimer = Timer(const Duration(seconds: 3), _stopTyping);
+  }
+
+  void _stopTyping() {
+    _typingTimer?.cancel();
+    if (_lastTypingSentAt == null) return;
+    _lastTypingSentAt = null;
+    ChatService.sendTypingIndicator(widget.matchId, widget.otherUserId, false);
   }
 
   @override
   void dispose() {
+    _stopTyping();
     _messagesSubscription?.cancel();
     _typingSubscription?.cancel();
+    _matchSubscription?.cancel();
     _typingTimer?.cancel();
     _messageController.dispose();
     _scrollController.dispose();

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../utils/profile_utils.dart';
 
 class MatchAnimationOverlay extends StatefulWidget {
   final Map<String, dynamic> currentUserData;
@@ -29,6 +30,15 @@ class _MatchAnimationOverlayState extends State<MatchAnimationOverlay>
   late Animation<double> _heartScaleAnimation;
   late Animation<double> _textFadeAnimation;
   late Animation<double> _backgroundFadeAnimation;
+
+  bool _completed = false;
+
+  // Tap and the auto-close timer can both fire; only complete once.
+  void _complete() {
+    if (_completed) return;
+    _completed = true;
+    widget.onComplete();
+  }
 
   @override
   void initState() {
@@ -105,24 +115,28 @@ class _MatchAnimationOverlayState extends State<MatchAnimationOverlay>
     _backgroundController.forward();
 
     await Future.delayed(const Duration(milliseconds: 200));
+    if (!mounted || _completed) return;
 
     // Start slide animations
     _slideController.forward();
 
     await Future.delayed(const Duration(milliseconds: 600));
+    if (!mounted || _completed) return;
 
     // Start heart animation
     _heartController.forward();
     HapticFeedback.lightImpact();
 
     await Future.delayed(const Duration(milliseconds: 300));
+    if (!mounted || _completed) return;
 
     // Start text animation
     _textController.forward();
 
     // Auto close after 3 seconds
     await Future.delayed(const Duration(milliseconds: 2500));
-    widget.onComplete();
+    if (!mounted) return;
+    _complete();
   }
 
   @override
@@ -136,8 +150,11 @@ class _MatchAnimationOverlayState extends State<MatchAnimationOverlay>
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: widget.onComplete,
+    // The overlay lives in an OverlayEntry without a Material ancestor.
+    return Material(
+      type: MaterialType.transparency,
+      child: GestureDetector(
+      onTap: _complete,
       child: AnimatedBuilder(
         animation: _backgroundController,
         builder: (context, child) {
@@ -188,8 +205,8 @@ class _MatchAnimationOverlayState extends State<MatchAnimationOverlay>
                                       MediaQuery.of(context).size.height,
                                 ),
                                 child: _buildProfileImage(
-                                  widget.currentUserData['photo'] ?? '',
-                                  widget.currentUserData['name'] ?? 'You',
+                                  ProfileUtils.snapshotPhoto(widget.currentUserData),
+                                  'You',
                                   isLeft: true,
                                 ),
                               );
@@ -208,8 +225,8 @@ class _MatchAnimationOverlayState extends State<MatchAnimationOverlay>
                                       MediaQuery.of(context).size.height,
                                 ),
                                 child: _buildProfileImage(
-                                  widget.matchedUserData['photo'] ?? '',
-                                  widget.matchedUserData['name'] ?? 'Unknown',
+                                  ProfileUtils.snapshotPhoto(widget.matchedUserData),
+                                  ProfileUtils.snapshotName(widget.matchedUserData),
                                   isLeft: false,
                                 ),
                               );
@@ -274,7 +291,7 @@ class _MatchAnimationOverlayState extends State<MatchAnimationOverlay>
                                 ),
                                 const SizedBox(height: 16),
                                 Text(
-                                  "You and ${widget.matchedUserData['name']} liked each other",
+                                  "You and ${ProfileUtils.snapshotName(widget.matchedUserData)} liked each other",
                                   textAlign: TextAlign.center,
                                   style: TextStyle(
                                     fontSize: 18,
@@ -308,6 +325,7 @@ class _MatchAnimationOverlayState extends State<MatchAnimationOverlay>
           );
         },
       ),
+    ),
     );
   }
 
@@ -328,10 +346,15 @@ class _MatchAnimationOverlayState extends State<MatchAnimationOverlay>
                 offset: const Offset(0, 5),
               ),
             ],
-            image: DecorationImage(
-              image: NetworkImage(imageUrl),
-              fit: BoxFit.cover,
-            ),
+          ),
+          child: ClipOval(
+            child: imageUrl.isNotEmpty
+                ? Image.network(
+                    imageUrl,
+                    fit: BoxFit.cover,
+                    errorBuilder: (_, __, ___) => _placeholderAvatar(),
+                  )
+                : _placeholderAvatar(),
           ),
         ),
         const SizedBox(height: 12),
@@ -347,11 +370,17 @@ class _MatchAnimationOverlayState extends State<MatchAnimationOverlay>
     );
   }
 
+  Widget _placeholderAvatar() {
+    return Container(
+      color: Colors.pink.shade100,
+      child: Icon(Icons.person, size: 60, color: Colors.pink.shade300),
+    );
+  }
+
   Widget _buildFloatingHeart(int index) {
     final random = (index * 37) % 100;
     final size = 20.0 + (random % 15);
     final left = (random * 3.7) % 100;
-    final animationDelay = (random * 47) % 2000;
 
     return AnimatedBuilder(
       animation: _heartController,

@@ -1,11 +1,13 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../models/like_request.dart';
 import '../../models/match.dart';
+import '../../utils/profile_utils.dart';
 import '../../widgets/requests_list.dart';
+import '../../widgets/user_avatar.dart';
 import '../../services/requests_service.dart';
 import '../../services/matches_service.dart';
-import '../../services/like_service.dart';
 import '../chat_thread_page.dart';
 
 class Chat extends StatefulWidget {
@@ -17,143 +19,117 @@ class Chat extends StatefulWidget {
 
 class _ChatState extends State<Chat> with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  final RequestsService _requestsService = RequestsService();
   List<LikeRequest> _requests = [];
   List<Match> _matches = [];
-  bool _isLoadingRequests = false;
+  bool _isLoadingRequests = true;
+  bool _isLoadingMatches = true;
+  String? _requestsError;
+  String? _matchesError;
 
-  // Add stream subscriptions for cleanup
-  Stream<List<Match>>? _matchesStream;
+  StreamSubscription<List<LikeRequest>>? _requestsSubscription;
+  StreamSubscription<List<Match>>? _matchesSubscription;
 
   @override
   void initState() {
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
-
-    // Listen to tab changes to refresh data when switching tabs
-    _tabController.addListener(() {
-      if (_tabController.indexIsChanging) {
-        if (_tabController.index == 0) {
-          // User switched to requests tab
-          print('🔄 User switched to requests tab, refreshing...');
-          _loadRequests();
-        } else if (_tabController.index == 1) {
-          // User switched to matches tab
-          print('🔄 User switched to matches tab, refreshing...');
-          _loadMatches();
-        }
-      }
-    });
-
-    // Load data immediately
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _loadRequests();
-      _loadMatches();
-    });
-
-    // No periodic refresh needed - everything is real-time now!
+    _listenToRequests();
+    _listenToMatches();
   }
 
-  void _loadRequests() {
-    print('🔄 Setting up real-time requests stream...');
-
-    setState(() {
-      _isLoadingRequests = true;
-    });
-
-    // Set up real-time stream for like requests
-    LikeService.getLikesReceived().listen(
-      (likesData) {
-        final requests = likesData.map((likeData) {
-          return LikeRequest.fromFirestore(likeData, likeData['id']);
-        }).toList();
-
-        print('📦 Received ${requests.length} real-time requests');
-
-        if (mounted) {
-          setState(() {
-            _requests = requests;
-            _isLoadingRequests = false;
-          });
-        }
+  void _listenToRequests() {
+    _requestsSubscription?.cancel();
+    _requestsSubscription = _requestsService.watchPendingRequests().listen(
+      (requests) {
+        if (!mounted) return;
+        setState(() {
+          _requests = requests;
+          _isLoadingRequests = false;
+          _requestsError = null;
+        });
       },
       onError: (error) {
-        print('❌ Error loading requests stream: $error');
-        if (mounted) {
-          setState(() {
-            _requests = [];
-            _isLoadingRequests = false;
-          });
-        }
+        print('❌ Error loading requests: $error');
+        if (!mounted) return;
+        setState(() {
+          _isLoadingRequests = false;
+          _requestsError = 'Could not load requests.';
+        });
       },
     );
   }
 
-  void _loadMatches() {
-    // Set up the real-time matches stream
-    _matchesStream = MatchesService.getUserMatches();
-    _matchesStream!.listen((matches) {
-      if (mounted) {
+  void _listenToMatches() {
+    _matchesSubscription?.cancel();
+    _matchesSubscription = MatchesService.getUserMatches().listen(
+      (matches) {
+        if (!mounted) return;
         setState(() {
           _matches = matches;
+          _isLoadingMatches = false;
+          _matchesError = null;
         });
-      }
-    }, onError: (error) {
-      print('❌ Error loading matches: $error');
-      // Fallback to empty list if Firebase fails
-      if (mounted) {
+      },
+      onError: (error) {
+        print('❌ Error loading matches: $error');
+        if (!mounted) return;
         setState(() {
-          _matches = [];
+          _isLoadingMatches = false;
+          _matchesError = 'Could not load matches.';
         });
-      }
-    });
+      },
+    );
   }
 
-  void _onAcceptRequest(String requestId) async {
-    print('🎉 Accepting request: $requestId');
+  LikeRequest? _findRequest(String requestId) {
+    for (final request in _requests) {
+      if (request.id == requestId) return request;
+    }
+    return null;
+  }
 
-    // Find the request being accepted
-    final request = _requests.firstWhere((req) => req.id == requestId);
+  Future<void> _onAcceptRequest(String requestId) async {
+    final request = _findRequest(requestId);
+    if (request == null) return;
 
-    // Create the match using MatchesService
-    final success = await MatchesService.createMatch(request);
+    final success = await _requestsService.accept(request);
+    if (!mounted) return;
 
     if (success) {
-      print('✅ Match created successfully!');
-
-      // Remove the accepted request from the requests list
-      setState(() {
-        _requests.removeWhere((req) => req.id == requestId);
-      });
-
-      // The matches list will automatically update due to the real-time listener
-
-      // Show success message
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('✅ You matched with ${request.fromUserName}!'),
-            backgroundColor: Colors.green,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      setState(() => _requests.removeWhere((r) => r.id == requestId));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+              'You matched with ${ProfileUtils.snapshotName(request.fullUserData)}!'),
+          backgroundColor: Colors.green,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     } else {
-      print('❌ Failed to create match');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('❌ Failed to create match. Try again.'),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Could not like back. Try again.'),
+          backgroundColor: Colors.red,
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
-  void _onDismissRequest(String requestId) {
-    print('Dismissed request: $requestId');
-    // In real app, this would remove the request from backend
+  Future<void> _onDismissRequest(String requestId) async {
+    final request = _findRequest(requestId);
+    if (request == null) return;
+
+    setState(() => _requests.removeWhere((r) => r.id == requestId));
+    final success = await _requestsService.dismiss(request);
+    if (!success && mounted) {
+      // Put it back so the user can try again.
+      setState(() => _requests.insert(0, request));
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not dismiss request. Try again.')),
+      );
+    }
   }
 
   @override
@@ -163,6 +139,7 @@ class _ChatState extends State<Chat> with SingleTickerProviderStateMixin {
       appBar: AppBar(
         backgroundColor: Colors.white,
         elevation: 0,
+        iconTheme: const IconThemeData(color: Colors.black),
         title: const Text(
           'Messages',
           style: TextStyle(
@@ -171,49 +148,6 @@ class _ChatState extends State<Chat> with SingleTickerProviderStateMixin {
             color: Colors.black,
           ),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(
-              Icons.refresh,
-              color: Colors.black,
-            ),
-            onPressed: () {
-              // No need to refresh - real-time streams automatically update
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content:
-                      Text('Real-time updates active - no refresh needed!'),
-                  duration: Duration(seconds: 1),
-                ),
-              );
-            },
-            tooltip: 'Refresh requests',
-          ),
-          // Test button - for development only
-          IconButton(
-            icon: const Icon(
-              Icons.science,
-              color: Colors.blue,
-            ),
-            onPressed: () async {
-              // Create test like from Unnati to Utkarsh
-              final success =
-                  await RequestsService.createUnnatiLikesUtkarshTest();
-              if (success) {
-                // Real-time stream will automatically update the UI
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text(
-                        '✅ Test: Unnati liked Utkarsh! Watch for real-time update...'),
-                    duration: Duration(seconds: 2),
-                    backgroundColor: Colors.green,
-                  ),
-                );
-              }
-            },
-            tooltip: 'Create test like (Unnati → Utkarsh)',
-          ),
-        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(48),
           child: Container(
@@ -248,62 +182,12 @@ class _ChatState extends State<Chat> with SingleTickerProviderStateMixin {
               ),
               tabs: [
                 Tab(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Text('Requests'),
-                      if (_requests.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.pink.shade500,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '${_requests.length}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                  child: _buildTabLabel(
+                      'Requests', _requests.length, Colors.pink.shade500),
                 ),
                 Tab(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      const Text('Matches'),
-                      if (_matches.isNotEmpty) ...[
-                        const SizedBox(width: 8),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.green.shade500,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            '${_matches.length}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                  child: _buildTabLabel(
+                      'Matches', _matches.length, Colors.green.shade500),
                 ),
               ],
             ),
@@ -314,31 +198,79 @@ class _ChatState extends State<Chat> with SingleTickerProviderStateMixin {
         controller: _tabController,
         children: [
           // Requests Tab
-          _isLoadingRequests
-              ? const Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      CircularProgressIndicator(),
-                      SizedBox(height: 16),
-                      Text(
-                        'Loading requests...',
-                        style: TextStyle(
-                          fontSize: 16,
-                          color: Colors.grey,
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-              : RequestsList(
-                  requests: _requests,
-                  onAccept: _onAcceptRequest,
-                  onDismiss: _onDismissRequest,
-                ),
+          if (_isLoadingRequests)
+            _buildLoading('Loading requests...')
+          else if (_requestsError != null)
+            _buildError(_requestsError!, _listenToRequests)
+          else
+            RequestsList(
+              requests: _requests,
+              onAccept: _onAcceptRequest,
+              onDismiss: _onDismissRequest,
+            ),
 
           // Matches Tab
-          _buildMatchesList(),
+          if (_isLoadingMatches)
+            _buildLoading('Loading matches...')
+          else if (_matchesError != null)
+            _buildError(_matchesError!, _listenToMatches)
+          else
+            _buildMatchesList(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildTabLabel(String label, int count, Color badgeColor) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Text(label),
+        if (count > 0) ...[
+          const SizedBox(width: 8),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+            decoration: BoxDecoration(
+              color: badgeColor,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              '$count',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildLoading(String label) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const CircularProgressIndicator(),
+          const SizedBox(height: 16),
+          Text(label, style: const TextStyle(fontSize: 16, color: Colors.grey)),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildError(String message, VoidCallback onRetry) {
+    return Center(
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.wifi_off, size: 48, color: Colors.grey.shade400),
+          const SizedBox(height: 12),
+          Text(message, style: TextStyle(color: Colors.grey.shade700)),
+          const SizedBox(height: 12),
+          TextButton(onPressed: onRetry, child: const Text('Try again')),
         ],
       ),
     );
@@ -389,19 +321,16 @@ class _ChatState extends State<Chat> with SingleTickerProviderStateMixin {
     return ListView.builder(
       padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: _matches.length,
-      itemBuilder: (context, index) {
-        final match = _matches[index];
-        return _buildMatchCard(match);
-      },
+      itemBuilder: (context, index) => _buildMatchCard(_matches[index]),
     );
   }
 
   Widget _buildMatchCard(Match match) {
-    // Get the other user's data (not the current user)
-    final currentUser = FirebaseAuth.instance.currentUser;
-    final isCurrentUserUser1 = currentUser?.uid == match.user1Id;
-    final otherUserData =
-        isCurrentUserUser1 ? match.user2Data : match.user1Data;
+    final currentUserId = FirebaseAuth.instance.currentUser?.uid ?? '';
+    final otherUserData = match.getOtherUserData(currentUserId);
+    final otherUserId = match.getOtherUserId(currentUserId);
+    final otherUserName = ProfileUtils.snapshotName(otherUserData);
+    final otherUserPhoto = ProfileUtils.snapshotPhoto(otherUserData);
 
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
@@ -418,33 +347,11 @@ class _ChatState extends State<Chat> with SingleTickerProviderStateMixin {
       ),
       child: ListTile(
         contentPadding: const EdgeInsets.all(16),
-        leading: Stack(
-          children: [
-            CircleAvatar(
-              radius: 28,
-              backgroundImage: NetworkImage(otherUserData['photo'] ??
-                  'https://via.placeholder.com/400x600?text=No+Image'),
-            ),
-            // Show unread indicator if there's a recent message
-            if (match.lastMessageAt != null &&
-                DateTime.now().difference(match.lastMessageAt!).inMinutes < 60)
-              Positioned(
-                right: 0,
-                top: 0,
-                child: Container(
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: Colors.pink.shade500,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white, width: 2),
-                  ),
-                ),
-              ),
-          ],
-        ),
+        leading: UserAvatar(photoUrl: otherUserPhoto, radius: 28),
         title: Text(
-          otherUserData['name'] ?? 'Unknown User',
+          otherUserName,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: const TextStyle(
             fontWeight: FontWeight.w600,
             fontSize: 16,
@@ -467,20 +374,14 @@ class _ChatState extends State<Chat> with SingleTickerProviderStateMixin {
           ),
         ),
         onTap: () {
-          // Navigate to chat thread with real match data
-          final currentUser = FirebaseAuth.instance.currentUser;
-          final otherUserId =
-              match.user1Id == currentUser?.uid ? match.user2Id : match.user1Id;
-
           Navigator.push(
             context,
             MaterialPageRoute(
               builder: (context) => ChatThreadPage(
                 matchId: match.id,
                 otherUserId: otherUserId,
-                otherUserName: otherUserData['name'] ?? 'Unknown User',
-                otherUserPhoto: otherUserData['photo'] ??
-                    'https://via.placeholder.com/400x600?text=No+Image',
+                otherUserName: otherUserName,
+                otherUserPhoto: otherUserPhoto,
               ),
             ),
           );
@@ -490,10 +391,11 @@ class _ChatState extends State<Chat> with SingleTickerProviderStateMixin {
   }
 
   String _formatTimestamp(DateTime timestamp) {
-    final now = DateTime.now();
-    final difference = now.difference(timestamp);
+    final difference = DateTime.now().difference(timestamp);
 
-    if (difference.inMinutes < 60) {
+    if (difference.inMinutes < 1) {
+      return 'now';
+    } else if (difference.inMinutes < 60) {
       return '${difference.inMinutes}m';
     } else if (difference.inHours < 24) {
       return '${difference.inHours}h';
@@ -504,6 +406,8 @@ class _ChatState extends State<Chat> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    _requestsSubscription?.cancel();
+    _matchesSubscription?.cancel();
     _tabController.dispose();
     super.dispose();
   }

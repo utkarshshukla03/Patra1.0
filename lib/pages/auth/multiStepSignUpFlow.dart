@@ -1,17 +1,19 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'steps/usernameStepPage.dart';
-import 'steps/emailPasswordStepPage.dart';
 import 'steps/genderStepPage.dart';
 import 'steps/dobStepPage.dart';
 import 'steps/lookingForStepPage.dart';
 import 'steps/hobbiesStepPage.dart';
 import 'steps/photosStepPage.dart';
 import 'steps/bioLocationStepPage.dart';
-import '../../resources/auth_method.dart';
-import '../../widgets/main_navigation_wrapper.dart';
-import '../../services/cloudinary_service.dart';
+import 'steps/signup_widgets.dart';
+import '../../services/profile_service.dart';
 
+/// Profile setup for a signed-in user with a verified email. Shown by
+/// AuthGate until the profile is complete, so an interrupted signup resumes
+/// here on the next login. Finishing it switches AuthGate to the main app.
 class MultiStepSignUpFlow extends StatefulWidget {
   const MultiStepSignUpFlow({Key? key}) : super(key: key);
 
@@ -20,22 +22,19 @@ class MultiStepSignUpFlow extends StatefulWidget {
 }
 
 class _MultiStepSignUpFlowState extends State<MultiStepSignUpFlow> {
+  static const int _usernameStep = 0;
+
   final PageController _pageController = PageController();
   int _currentStep = 0;
-  final int _totalSteps =
-      8; // Updated to include gender, DOB, and looking for steps
+  final int _totalSteps = 7;
 
   // Data collection variables
   String username = '';
-  String email = '';
-  String password = '';
   String selectedGender = '';
   DateTime? dateOfBirth;
   List<String> lookingFor = [];
   List<String> selectedHobbies = [];
   List<XFile> selectedPhotos = [];
-  String bio = '';
-  String location = '';
 
   @override
   void dispose() {
@@ -43,402 +42,234 @@ class _MultiStepSignUpFlowState extends State<MultiStepSignUpFlow> {
     super.dispose();
   }
 
-  void _nextStep() {
-    if (_currentStep < _totalSteps - 1) {
-      setState(() {
-        _currentStep++;
-      });
-      _pageController.nextPage(
-        duration: Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
-    }
-  }
-
-  void _previousStep() {
-    if (_currentStep > 0) {
-      setState(() {
-        _currentStep--;
-      });
-      _pageController.previousPage(
-        duration: Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
-    }
-  }
-
-  void _skipToHome() {
-    _showSkipConfirmationDialog();
-  }
-
-  void _showSkipConfirmationDialog() {
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (BuildContext context) {
-        return Container(
-          margin: EdgeInsets.symmetric(horizontal: 20, vertical: 100),
-          child: Dialog(
-            backgroundColor: Colors.transparent,
-            child: Container(
-              padding: EdgeInsets.all(25),
-              decoration: BoxDecoration(
-                color: Colors.black.withOpacity(0.8),
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(
-                  color: Colors.white.withOpacity(0.2),
-                  width: 1,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.3),
-                    spreadRadius: 2,
-                    blurRadius: 20,
-                    offset: Offset(0, 10),
-                  ),
-                ],
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.insights,
-                    size: 50,
-                    color: Colors.pink,
-                  ),
-                  SizedBox(height: 20),
-                  Text(
-                    'Complete Your Story',
-                    style: TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  SizedBox(height: 15),
-                  Text(
-                    'Profiles with complete details get matches faster. Do you want to finish now?',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Colors.white.withOpacity(0.9),
-                      height: 1.4,
-                    ),
-                    textAlign: TextAlign.center,
-                  ),
-                  SizedBox(height: 30),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () {
-                            Navigator.of(context).pop();
-                            Navigator.pushReplacement(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) => MainNavigationWrapper(),
-                              ),
-                            );
-                          },
-                          child: Container(
-                            padding: EdgeInsets.symmetric(vertical: 12),
-                            decoration: BoxDecoration(
-                              border: Border.all(
-                                  color: Colors.white.withOpacity(0.3)),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'Maybe Later',
-                                style: TextStyle(
-                                  color: Colors.white.withOpacity(0.8),
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      SizedBox(width: 15),
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: () {
-                            Navigator.of(context).pop();
-                          },
-                          child: Container(
-                            padding: EdgeInsets.symmetric(vertical: 12),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [Colors.pink, Colors.pink.shade700],
-                                begin: Alignment.centerLeft,
-                                end: Alignment.centerRight,
-                              ),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Center(
-                              child: Text(
-                                'Complete Now',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
+  void _goToStep(int step) {
+    setState(() {
+      _currentStep = step;
+    });
+    _pageController.animateToPage(
+      step,
+      duration: Duration(milliseconds: 300),
+      curve: Curves.easeInOut,
     );
   }
 
-  Future<void> _completeSignup() async {
+  void _nextStep() {
+    if (_currentStep < _totalSteps - 1) _goToStep(_currentStep + 1);
+  }
+
+  void _previousStep() {
+    if (_currentStep > 0) _goToStep(_currentStep - 1);
+  }
+
+  Future<void> _confirmSignOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text(
+            'Your progress on this screen will be lost. You can finish setting up your profile next time you log in.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('Keep going')),
+          TextButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('Sign out')),
+        ],
+      ),
+    );
+    if (confirmed == true) await FirebaseAuth.instance.signOut();
+  }
+
+  Future<String?> _onUsernameEntered(String value) async {
     try {
-      // Create account with collected data
-      String result = await AuthMethods().signUpUser(
-        email: email,
-        password: password,
+      if (!await ProfileService.isUsernameAvailable(value)) {
+        return 'That username is already taken. Try another one.';
+      }
+    } catch (e) {
+      return 'Could not check username. Check your connection.';
+    }
+    username = value;
+    _nextStep();
+    return null;
+  }
+
+  Future<void> _completeSignup(String bio, String location) async {
+    if (dateOfBirth == null) {
+      _showError('Please add your date of birth.');
+      _goToStep(3);
+      return;
+    }
+
+    try {
+      final failedUploads = await ProfileService.completeProfile(
         username: username,
+        gender: selectedGender,
+        dateOfBirth: dateOfBirth!,
+        lookingFor: lookingFor,
+        interests: selectedHobbies,
+        photos: selectedPhotos,
+        bio: bio,
+        location: location,
       );
-
-      if (result == "Success") {
-        final CloudinaryService cloudinaryService = CloudinaryService();
-        List<String> imageUrls = [];
-
-        // Upload photos if any were selected
-        if (selectedPhotos.isNotEmpty) {
-          try {
-            imageUrls = await cloudinaryService
-                .uploadMultipleImagesFromXFiles(selectedPhotos);
-            print('Successfully uploaded ${imageUrls.length} photos');
-          } catch (e) {
-            print('Error uploading photos: $e');
-            // Continue even if photo upload fails
-          }
-        }
-
-        // Complete profile setup with all collected data
-        try {
-          bool profileUpdateSuccess =
-              await cloudinaryService.completeProfileSetup(
-            interests: selectedHobbies,
-            bio: bio.isNotEmpty ? bio : null,
-            location: location.isNotEmpty ? location : null,
-            photoUrls: imageUrls.isNotEmpty ? imageUrls : null,
-            gender: selectedGender.isNotEmpty ? selectedGender : null,
-            orientation: lookingFor.isNotEmpty ? lookingFor : null,
-            dateOfBirth: dateOfBirth,
-          );
-
-          if (profileUpdateSuccess) {
-            print('Profile setup completed successfully');
-          } else {
-            print('Profile setup failed but continuing...');
-          }
-        } catch (e) {
-          print('Error completing profile setup: $e');
-          // Continue even if profile update fails
-        }
-
-        // Navigate to home
-        Navigator.pushReplacement(
-          context,
-          MaterialPageRoute(
-            builder: (context) => MainNavigationWrapper(),
-          ),
-        );
-      } else {
-        // Show error
+      // AuthGate now switches to the main app.
+      if (failedUploads > 0 && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text(result),
-            backgroundColor: Colors.red,
+            content: Text(
+                '$failedUploads photo(s) could not be uploaded. You can add them from your profile.'),
           ),
         );
       }
+    } on UsernameTakenException catch (e) {
+      _showError(e.toString());
+      _goToStep(_usernameStep);
     } catch (e) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Error creating account: ${e.toString()}'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      print('Error completing profile: $e');
+      _showError('Could not create your profile. Please try again.');
     }
   }
 
+  void _showError(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red),
+    );
+  }
+
   Widget _buildProgressIndicator() {
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 25, vertical: 20),
-      child: Column(
-        children: [
-          // Progress bar
-          Row(
-            children: List.generate(_totalSteps, (index) {
-              bool isActive = index <= _currentStep;
-              bool isCurrent = index == _currentStep;
-
-              return Expanded(
-                child: Container(
-                  margin: EdgeInsets.symmetric(horizontal: 2),
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: isActive
-                        ? (isCurrent
-                            ? Colors.pink
-                            : Colors.pink.withOpacity(0.7))
-                        : Colors.grey.withOpacity(0.3),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              );
-            }),
-          ),
-
-          SizedBox(height: 15),
-
-          // Step counter
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Step ${_currentStep + 1} of $_totalSteps',
-                style: TextStyle(
-                  fontSize: 14,
-                  color: Colors.grey[600],
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              GestureDetector(
-                onTap: _skipToHome,
-                child: Container(
-                  padding: EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.grey.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  child: Text(
-                    'Skip',
-                    style: TextStyle(
-                      color: Colors.grey[600],
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
+    // Account creation and the email code were steps 1 and 2.
+    return SignupProgressHeader(
+      step: SignupSteps.firstProfileStep + _currentStep,
+      actionLabel: 'Sign out',
+      onAction: _confirmSignOut,
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: SafeArea(
-        child: Column(
-          children: [
-            _buildProgressIndicator(),
-            Expanded(
-              child: PageView(
-                controller: _pageController,
-                physics: NeverScrollableScrollPhysics(), // Disable swipe
-                onPageChanged: (index) {
-                  setState(() {
-                    _currentStep = index;
-                  });
-                },
-                children: [
-                  // Step 1: Email & Password
-                  EmailPasswordStepPage(
-                    onNext: (emailValue, passwordValue) {
-                      email = emailValue;
-                      password = passwordValue;
-                      _nextStep();
-                    },
-                    onBack: _previousStep,
-                    showBackButton: false,
-                  ),
+    return PopScope(
+      // System back goes to the previous step instead of leaving setup.
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _previousStep();
+      },
+      child: Scaffold(
+        backgroundColor: Colors.white,
+        body: SafeArea(
+          child: Column(
+            children: [
+              _buildProgressIndicator(),
+              Expanded(
+                child: PageView(
+                  controller: _pageController,
+                  physics: NeverScrollableScrollPhysics(), // Disable swipe
+                  onPageChanged: (index) {
+                    setState(() {
+                      _currentStep = index;
+                    });
+                  },
+                  // _KeepAlive keeps each step's input when going back.
+                  children: [
+                    // Step 1: Username
+                    _KeepAlive(
+                      child: UsernameStepPage(
+                        onNext: _onUsernameEntered,
+                        onBack: _previousStep,
+                        showBackButton: false,
+                      ),
+                    ),
 
-                  // Step 2: Username
-                  UsernameStepPage(
-                    onNext: (usernameValue) {
-                      username = usernameValue;
-                      _nextStep();
-                    },
-                    onBack: _previousStep,
-                  ),
+                    // Step 2: Gender
+                    _KeepAlive(
+                      child: GenderStepPage(
+                        onNext: (genderValue) {
+                          selectedGender = genderValue;
+                          _nextStep();
+                        },
+                        onBack: _previousStep,
+                      ),
+                    ),
 
-                  // Step 3: Gender
-                  GenderStepPage(
-                    onNext: (genderValue) {
-                      selectedGender = genderValue;
-                      _nextStep();
-                    },
-                    onBack: _previousStep,
-                  ),
+                    // Step 3: Date of Birth
+                    _KeepAlive(
+                      child: DobStepPage(
+                        onNext: (dobValue) {
+                          dateOfBirth = dobValue;
+                          _nextStep();
+                        },
+                        onBack: _previousStep,
+                      ),
+                    ),
 
-                  // Step 4: Date of Birth
-                  DobStepPage(
-                    onNext: (dobValue) {
-                      dateOfBirth = dobValue;
-                      _nextStep();
-                    },
-                    onBack: _previousStep,
-                  ),
+                    // Step 4: Looking For
+                    _KeepAlive(
+                      child: LookingForStepPage(
+                        onNext: (lookingForValue) {
+                          lookingFor = lookingForValue;
+                          _nextStep();
+                        },
+                        onBack: _previousStep,
+                      ),
+                    ),
 
-                  // Step 5: Looking For
-                  LookingForStepPage(
-                    onNext: (lookingForValue) {
-                      lookingFor = lookingForValue;
-                      _nextStep();
-                    },
-                    onBack: _previousStep,
-                  ),
+                    // Step 5: Hobbies
+                    _KeepAlive(
+                      child: HobbiesStepPage(
+                        onNext: (hobbies) {
+                          selectedHobbies = hobbies;
+                          _nextStep();
+                        },
+                        onBack: _previousStep,
+                      ),
+                    ),
 
-                  // Step 6: Hobbies
-                  HobbiesStepPage(
-                    onNext: (hobbies) {
-                      selectedHobbies = hobbies;
-                      _nextStep();
-                    },
-                    onBack: _previousStep,
-                  ),
+                    // Step 6: Photos
+                    _KeepAlive(
+                      child: PhotosStepPage(
+                        onNext: (photos) {
+                          selectedPhotos = photos;
+                          _nextStep();
+                        },
+                        onBack: _previousStep,
+                      ),
+                    ),
 
-                  // Step 7: Photos
-                  PhotosStepPage(
-                    onNext: (photos) {
-                      selectedPhotos = photos;
-                      _nextStep();
-                    },
-                    onBack: _previousStep,
-                  ),
-
-                  // Step 8: Bio & Location
-                  BioLocationStepPage(
-                    onComplete: (bioValue, locationValue) async {
-                      bio = bioValue;
-                      location = locationValue;
-                      await _completeSignup();
-                    },
-                    onBack: _previousStep,
-                  ),
-                ],
+                    // Step 7: Bio & Location
+                    _KeepAlive(
+                      child: BioLocationStepPage(
+                        onComplete: _completeSignup,
+                        onBack: _previousStep,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
+  }
+}
+
+class _KeepAlive extends StatefulWidget {
+  final Widget child;
+
+  const _KeepAlive({required this.child});
+
+  @override
+  State<_KeepAlive> createState() => _KeepAliveState();
+}
+
+class _KeepAliveState extends State<_KeepAlive>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
   }
 }

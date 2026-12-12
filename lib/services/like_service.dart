@@ -1,374 +1,152 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../models/user.dart' as UserModel;
+import '../utils/profile_utils.dart';
+import '../utils/stream_utils.dart';
+import '../utils/firestore_logger.dart';
 
 class LikeService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   static final FirebaseAuth _auth = FirebaseAuth.instance;
 
-  // Send a like to another user
-  static Future<bool> sendLike(String targetUserId) async {
+  static CollectionReference<Map<String, dynamic>> get _likes =>
+      _firestore.collection('likes');
+  static CollectionReference<Map<String, dynamic>> get _superLikes =>
+      _firestore.collection('super_likes');
+  static CollectionReference<Map<String, dynamic>> get _dislikes =>
+      _firestore.collection('dislikes');
+  static CollectionReference<Map<String, dynamic>> get _matches =>
+      _firestore.collection('matches');
+
+  /// Like another user. If they already liked (or super liked) us, a match is
+  /// created atomically together with the like. Returns false on failure.
+  static Future<bool> sendLike(String targetUserId) =>
+      _sendPositiveSwipe(targetUserId, superLike: false);
+
+  /// Super like another user. This is a stronger request, not an automatic
+  /// match: the other person still has to like back.
+  static Future<bool> sendSuperLike(String targetUserId) =>
+      _sendPositiveSwipe(targetUserId, superLike: true);
+
+  static Future<bool> _sendPositiveSwipe(
+    String targetUserId, {
+    required bool superLike,
+  }) async {
     try {
       final currentUser = _auth.currentUser;
-      if (currentUser == null) {
-        print('❌ No current user found');
-        return false;
-      }
+      if (currentUser == null || targetUserId == currentUser.uid) return false;
+      final String me = currentUser.uid;
 
-      final String currentUserId = currentUser.uid;
+      final myLikeRef =
+          (superLike ? _superLikes : _likes).doc('${me}_$targetUserId');
+      final reverseLikeRef = _likes.doc('${targetUserId}_$me');
+      final reverseSuperLikeRef = _superLikes.doc('${targetUserId}_$me');
+      final matchId = ProfileUtils.pairId(me, targetUserId);
+      final matchRef = _matches.doc(matchId);
 
-      print('💖 Sending like from $currentUserId to $targetUserId');
+      // Matches created before deterministic ids existed have random ids.
+      // Don't create a second match for a pair that already has one.
+      final hasLegacyMatch = await _hasLegacyMatch(me, targetUserId);
 
-      // Check if already liked
-      final existingLike = await _firestore
-          .collection('likes')
-          .doc('${currentUserId}_$targetUserId')
-          .get();
+      await _firestore.loggedTransaction('likeUser', (tx) async {
+        // All reads first (Firestore transaction requirement).
+        final myUserDoc = await tx.get(_firestore.collection('users').doc(me));
+        final targetUserDoc =
+            await tx.get(_firestore.collection('users').doc(targetUserId));
+        final existingMyLike = await tx.get(myLikeRef);
+        final reverseLike = await tx.get(reverseLikeRef);
+        final reverseSuperLike = await tx.get(reverseSuperLikeRef);
+        final existingMatch = await tx.get(matchRef);
 
-      if (existingLike.exists) {
-        print('⚠️ Already liked this user');
-        return true; // Already liked, consider it successful
-      }
+        if (!myUserDoc.exists || !targetUserDoc.exists) {
+          throw StateError('User profile not found');
+        }
 
-      // Get current user data for the like record
-      final currentUserDoc =
-          await _firestore.collection('users').doc(currentUserId).get();
+        final mySnapshot = ProfileUtils.publicSnapshot(myUserDoc.data()!);
+        final targetSnapshot =
+            ProfileUtils.publicSnapshot(targetUserDoc.data()!);
 
-      if (!currentUserDoc.exists) {
-        print('❌ Current user document not found');
-        return false;
-      }
+        if (!existingMyLike.exists) {
+          tx.set(myLikeRef, {
+            'fromUserId': me,
+            'toUserId': targetUserId,
+            'type': superLike ? 'superlike' : 'like',
+            'timestamp': FieldValue.serverTimestamp(),
+            'fromUserData': mySnapshot,
+          });
+        }
 
-      final currentUserData = currentUserDoc.data()!;
+        final isMutual = reverseLike.exists || reverseSuperLike.exists;
+        if (!isMutual || existingMatch.exists || hasLegacyMatch) return;
 
-      // Create the like document
-      final likeData = {
-        'fromUserId': currentUserId,
-        'toUserId': targetUserId,
-        'timestamp': FieldValue.serverTimestamp(),
-        'fromUserData': {
-          'username': currentUserData['username'] ?? 'Unknown',
-          'photoUrl': currentUserData['photoUrl'] ??
-              (currentUserData['photoUrls'] as List?)?.first ??
-              'https://via.placeholder.com/400x600?text=No+Image',
-          'age': currentUserData['age'] ??
-              _calculateAge(currentUserData['dateOfBirth']),
-          'bio': currentUserData['bio'] ?? '',
-          'location': currentUserData['location'] ?? '',
-        },
-      };
+        final bool meFirst = me.compareTo(targetUserId) < 0;
+        tx.set(matchRef, {
+          'user1Id': meFirst ? me : targetUserId,
+          'user2Id': meFirst ? targetUserId : me,
+          'users': meFirst ? [me, targetUserId] : [targetUserId, me],
+          'user1Data': meFirst ? mySnapshot : targetSnapshot,
+          'user2Data': meFirst ? targetSnapshot : mySnapshot,
+          'matchedAt': FieldValue.serverTimestamp(),
+          'isActive': true,
+          'lastMessage': null,
+          'lastMessageAt': null,
+        });
 
-      // Save the like
-      await _firestore
-          .collection('likes')
-          .doc('${currentUserId}_$targetUserId')
-          .set(likeData);
-
-      print('✅ Like sent successfully');
-
-      // Check if it's a mutual like (match)
-      final mutualLike = await _firestore
-          .collection('likes')
-          .doc('${targetUserId}_$currentUserId')
-          .get();
-
-      if (mutualLike.exists) {
-        print('🎉 Mutual like detected! Creating match...');
-        await _createMatch(currentUserId, targetUserId);
-      }
-
-      return true;
-    } catch (e) {
-      print('❌ Error sending like: $e');
-      return false;
-    }
-  }
-
-  // Create a match when mutual likes are detected
-  static Future<void> _createMatch(String userId1, String userId2) async {
-    try {
-      // Get both user documents
-      final user1Doc = await _firestore.collection('users').doc(userId1).get();
-      final user2Doc = await _firestore.collection('users').doc(userId2).get();
-
-      if (!user1Doc.exists || !user2Doc.exists) {
-        print('❌ One or both user documents not found');
-        return;
-      }
-
-      final user1Data = user1Doc.data()!;
-      final user2Data = user2Doc.data()!;
-
-      // Create match document
-      final matchData = {
-        'user1Id': userId1,
-        'user2Id': userId2,
-        'matchedAt': FieldValue.serverTimestamp(),
-        'user1Data': {
-          'username': user1Data['username'] ?? 'Unknown',
-          'photoUrl': user1Data['photoUrl'] ??
-              (user1Data['photoUrls'] as List?)?.first ??
-              'https://via.placeholder.com/400x600?text=No+Image',
-          'age': user1Data['age'] ?? _calculateAge(user1Data['dateOfBirth']),
-          'bio': user1Data['bio'] ?? '',
-          'location': user1Data['location'] ?? '',
-        },
-        'user2Data': {
-          'username': user2Data['username'] ?? 'Unknown',
-          'photoUrl': user2Data['photoUrl'] ??
-              (user2Data['photoUrls'] as List?)?.first ??
-              'https://via.placeholder.com/400x600?text=No+Image',
-          'age': user2Data['age'] ?? _calculateAge(user2Data['dateOfBirth']),
-          'bio': user2Data['bio'] ?? '',
-          'location': user2Data['location'] ?? '',
-        },
-        'isActive': true,
-        'lastMessage': null,
-        'lastMessageAt': null,
-      };
-
-      // Create the match
-      final matchRef = _firestore.collection('matches').doc();
-      await matchRef.set(matchData);
-
-      // Send match notifications to both users
-      await _sendMatchNotifications(
-          matchRef.id, userId1, userId2, user1Data, user2Data);
-
-      print('✅ Match created successfully with ID: ${matchRef.id}');
-    } catch (e) {
-      print('❌ Error creating match: $e');
-    }
-  }
-
-  // Send match notifications to both users
-  static Future<void> _sendMatchNotifications(
-    String matchId,
-    String userId1,
-    String userId2,
-    Map<String, dynamic> user1Data,
-    Map<String, dynamic> user2Data,
-  ) async {
-    try {
-      final batch = _firestore.batch();
-
-      // Notification for user1
-      final notification1Ref =
-          _firestore.collection('match_notifications').doc();
-      final notification1Data = {
-        'id': notification1Ref.id,
-        'matchId': matchId,
-        'fromUserId': userId2,
-        'toUserId': userId1,
-        'createdAt': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'fromUserData': {
-          'username': user2Data['username'] ?? 'Unknown',
-          'photoUrl': user2Data['photoUrl'] ??
-              (user2Data['photoUrls'] as List?)?.first ??
-              'https://via.placeholder.com/400x600?text=No+Image',
-          'age': user2Data['age'] ?? _calculateAge(user2Data['dateOfBirth']),
-        },
-        'toUserData': {
-          'username': user1Data['username'] ?? 'Unknown',
-          'photoUrl': user1Data['photoUrl'] ??
-              (user1Data['photoUrls'] as List?)?.first ??
-              'https://via.placeholder.com/400x600?text=No+Image',
-          'age': user1Data['age'] ?? _calculateAge(user1Data['dateOfBirth']),
-        },
-      };
-      batch.set(notification1Ref, notification1Data);
-
-      // Notification for user2
-      final notification2Ref =
-          _firestore.collection('match_notifications').doc();
-      final notification2Data = {
-        'id': notification2Ref.id,
-        'matchId': matchId,
-        'fromUserId': userId1,
-        'toUserId': userId2,
-        'createdAt': FieldValue.serverTimestamp(),
-        'isRead': false,
-        'fromUserData': {
-          'username': user1Data['username'] ?? 'Unknown',
-          'photoUrl': user1Data['photoUrl'] ??
-              (user1Data['photoUrls'] as List?)?.first ??
-              'https://via.placeholder.com/400x600?text=No+Image',
-          'age': user1Data['age'] ?? _calculateAge(user1Data['dateOfBirth']),
-        },
-        'toUserData': {
-          'username': user2Data['username'] ?? 'Unknown',
-          'photoUrl': user2Data['photoUrl'] ??
-              (user2Data['photoUrls'] as List?)?.first ??
-              'https://via.placeholder.com/400x600?text=No+Image',
-          'age': user2Data['age'] ?? _calculateAge(user2Data['dateOfBirth']),
-        },
-      };
-      batch.set(notification2Ref, notification2Data);
-
-      await batch.commit();
-      print('✅ Match notifications sent successfully');
-    } catch (e) {
-      print('❌ Error sending match notifications: $e');
-    }
-  }
-
-  // Send a super like
-  static Future<bool> sendSuperLike(String targetUserId) async {
-    try {
-      final currentUser = _auth.currentUser;
-      if (currentUser == null) {
-        print('❌ No current user found');
-        return false;
-      }
-
-      final String currentUserId = currentUser.uid;
-
-      print('⭐ Sending super like from $currentUserId to $targetUserId');
-
-      // Check if already super liked
-      final existingSuperLike = await _firestore
-          .collection('super_likes')
-          .doc('${currentUserId}_$targetUserId')
-          .get();
-
-      if (existingSuperLike.exists) {
-        print('⚠️ Already super liked this user');
-        return true;
-      }
-
-      // Get current user data
-      final currentUserDoc =
-          await _firestore.collection('users').doc(currentUserId).get();
-
-      if (!currentUserDoc.exists) {
-        print('❌ Current user document not found');
-        return false;
-      }
-
-      final currentUserData = currentUserDoc.data()!;
-
-      // Create the super like document
-      final superLikeData = {
-        'fromUserId': currentUserId,
-        'toUserId': targetUserId,
-        'timestamp': FieldValue.serverTimestamp(),
-        'fromUserData': {
-          'username': currentUserData['username'] ?? 'Unknown',
-          'photoUrl': currentUserData['photoUrl'] ??
-              (currentUserData['photoUrls'] as List?)?.first ??
-              'https://via.placeholder.com/400x600?text=No+Image',
-          'age': currentUserData['age'] ??
-              _calculateAge(currentUserData['dateOfBirth']),
-          'bio': currentUserData['bio'] ?? '',
-          'location': currentUserData['location'] ?? '',
-        },
-      };
-
-      // Save the super like
-      await _firestore
-          .collection('super_likes')
-          .doc('${currentUserId}_$targetUserId')
-          .set(superLikeData);
-
-      // Super likes automatically create matches
-      await _createMatch(currentUserId, targetUserId);
-
-      print('✅ Super like sent and match created');
-      return true;
-    } catch (e) {
-      print('❌ Error sending super like: $e');
-      return false;
-    }
-  }
-
-  // Get likes received by current user (for requests tab)
-  static Stream<List<Map<String, dynamic>>> getLikesReceived() {
-    final currentUser = _auth.currentUser;
-    if (currentUser == null) {
-      return Stream.value([]);
-    }
-
-    return _firestore
-        .collection('likes')
-        .where('toUserId', isEqualTo: currentUser.uid)
-        .snapshots()
-        .map((snapshot) {
-      final likes = snapshot.docs.map((doc) {
-        final data = doc.data();
-        return {
-          'id': doc.id,
-          'fromUserId': data['fromUserId'],
-          'fromUserData': data['fromUserData'],
-          'timestamp': data['timestamp'],
-        };
-      }).toList();
-
-      // Sort by timestamp in memory to avoid index requirement
-      likes.sort((a, b) {
-        final aTime = a['timestamp'] as Timestamp?;
-        final bTime = b['timestamp'] as Timestamp?;
-        if (aTime == null && bTime == null) return 0;
-        if (aTime == null) return 1;
-        if (bTime == null) return -1;
-        return bTime.compareTo(aTime);
+        // One notification per person, with deterministic ids so they can't
+        // be duplicated.
+        final notifications = _firestore.collection('match_notifications');
+        tx.set(notifications.doc('${matchId}_$me'), {
+          'matchId': matchId,
+          'fromUserId': targetUserId,
+          'toUserId': me,
+          'createdAt': FieldValue.serverTimestamp(),
+          'isRead': false,
+          'fromUserData': targetSnapshot,
+          'toUserData': mySnapshot,
+        });
+        tx.set(notifications.doc('${matchId}_$targetUserId'), {
+          'matchId': matchId,
+          'fromUserId': me,
+          'toUserId': targetUserId,
+          'createdAt': FieldValue.serverTimestamp(),
+          'isRead': false,
+          'fromUserData': mySnapshot,
+          'toUserData': targetSnapshot,
+        });
       });
 
-      return likes;
-    });
-  }
-
-  // Check if user has already swiped on target user
-  static Future<bool> hasAlreadySwiped(String targetUserId) async {
-    try {
-      final currentUser = _auth.currentUser;
-      if (currentUser == null) return false;
-
-      final String currentUserId = currentUser.uid;
-
-      // Check likes
-      final likeDoc = await _firestore
-          .collection('likes')
-          .doc('${currentUserId}_$targetUserId')
-          .get();
-
-      // Check super likes
-      final superLikeDoc = await _firestore
-          .collection('super_likes')
-          .doc('${currentUserId}_$targetUserId')
-          .get();
-
-      // Check dislikes
-      final dislikeDoc = await _firestore
-          .collection('dislikes')
-          .doc('${currentUserId}_$targetUserId')
-          .get();
-
-      return likeDoc.exists || superLikeDoc.exists || dislikeDoc.exists;
+      return true;
     } catch (e) {
-      print('❌ Error checking swipe status: $e');
+      print('❌ Error sending ${superLike ? 'super like' : 'like'}: $e');
       return false;
     }
   }
 
-  // Save dislike action
+  static Future<bool> _hasLegacyMatch(String me, String other) async {
+    final asUser1 = await _matches
+        .where('user1Id', isEqualTo: me)
+        .where('user2Id', isEqualTo: other)
+        .limit(1)
+        .loggedGet();
+    if (asUser1.docs.isNotEmpty) return true;
+    final asUser2 = await _matches
+        .where('user1Id', isEqualTo: other)
+        .where('user2Id', isEqualTo: me)
+        .limit(1)
+        .loggedGet();
+    return asUser2.docs.isNotEmpty;
+  }
+
+  /// Record a pass. Also used to dismiss an incoming request.
   static Future<bool> sendDislike(String targetUserId) async {
     try {
       final currentUser = _auth.currentUser;
       if (currentUser == null) return false;
 
-      final String currentUserId = currentUser.uid;
-
-      await _firestore
-          .collection('dislikes')
-          .doc('${currentUserId}_$targetUserId')
-          .set({
-        'fromUserId': currentUserId,
+      await _dislikes.doc('${currentUser.uid}_$targetUserId').loggedSet({
+        'fromUserId': currentUser.uid,
         'toUserId': targetUserId,
         'timestamp': FieldValue.serverTimestamp(),
       });
-
-      print('👎 Dislike saved for $targetUserId');
       return true;
     } catch (e) {
       print('❌ Error sending dislike: $e');
@@ -376,25 +154,93 @@ class LikeService {
     }
   }
 
-  // Helper method to calculate age
-  static int? _calculateAge(dynamic dateOfBirth) {
-    if (dateOfBirth == null) return null;
+  /// Ids of everyone the current user has already liked, super liked or
+  /// passed on. Three queries total, regardless of how many users exist.
+  static Future<Set<String>> getSwipedUserIds() async {
+    final currentUser = _auth.currentUser;
+    if (currentUser == null) return {};
 
-    DateTime? dob;
-    if (dateOfBirth is Timestamp) {
-      dob = dateOfBirth.toDate();
-    } else if (dateOfBirth is String) {
-      dob = DateTime.tryParse(dateOfBirth);
+    final results = await Future.wait([
+      _likes.where('fromUserId', isEqualTo: currentUser.uid).loggedGet(),
+      _superLikes.where('fromUserId', isEqualTo: currentUser.uid).loggedGet(),
+      _dislikes.where('fromUserId', isEqualTo: currentUser.uid).loggedGet(),
+    ]);
+
+    return {
+      for (final snapshot in results)
+        for (final doc in snapshot.docs)
+          if (doc.data()['toUserId'] is String) doc.data()['toUserId'] as String,
+    };
+  }
+
+  /// Raw stream of incoming likes and super likes (newest first). Use
+  /// RequestsService to get the filtered list of pending requests.
+  static Stream<List<Map<String, dynamic>>> getLikesReceived() {
+    final currentUser = _auth.currentUser;
+    if (currentUser == null) return Stream.value([]);
+
+    List<Map<String, dynamic>> likes = [];
+    List<Map<String, dynamic>> superLikes = [];
+
+    List<Map<String, dynamic>> toMaps(
+        QuerySnapshot<Map<String, dynamic>> snapshot, String type) {
+      return snapshot.docs.map((doc) {
+        final data = doc.data();
+        return {
+          'id': doc.id,
+          'fromUserId': data['fromUserId'],
+          'fromUserData': data['fromUserData'],
+          'timestamp': data['timestamp'],
+          'type': type,
+        };
+      }).toList();
     }
 
-    if (dob == null) return null;
-
-    final now = DateTime.now();
-    int age = now.year - dob.year;
-    if (now.month < dob.month ||
-        (now.month == dob.month && now.day < dob.day)) {
-      age--;
+    List<Map<String, dynamic>> combined() {
+      final all = [...superLikes, ...likes];
+      all.sort((a, b) {
+        final aTime = a['timestamp'] as Timestamp?;
+        final bTime = b['timestamp'] as Timestamp?;
+        if (aTime == null && bTime == null) return 0;
+        if (aTime == null) return -1; // pending writes are newest
+        if (bTime == null) return 1;
+        return bTime.compareTo(aTime);
+      });
+      return all;
     }
-    return age;
+
+    return mergeStreams<QuerySnapshot<Map<String, dynamic>>,
+        List<Map<String, dynamic>>>(
+      [
+        _likes.where('toUserId', isEqualTo: currentUser.uid).loggedSnapshots(),
+        _superLikes.where('toUserId', isEqualTo: currentUser.uid).loggedSnapshots(),
+      ],
+      (index, snapshot) {
+        if (index == 0) {
+          likes = toMaps(snapshot, 'like');
+        } else {
+          superLikes = toMaps(snapshot, 'superlike');
+        }
+        return combined();
+      },
+    );
+  }
+
+  /// Whether the current user already swiped on [targetUserId].
+  static Future<bool> hasAlreadySwiped(String targetUserId) async {
+    final currentUser = _auth.currentUser;
+    if (currentUser == null) return false;
+    final id = '${currentUser.uid}_$targetUserId';
+    try {
+      final results = await Future.wait([
+        _likes.doc(id).loggedGet(),
+        _superLikes.doc(id).loggedGet(),
+        _dislikes.doc(id).loggedGet(),
+      ]);
+      return results.any((doc) => doc.exists);
+    } catch (e) {
+      print('❌ Error checking swipe status: $e');
+      return false;
+    }
   }
 }

@@ -1,9 +1,17 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import '../utils/profile_utils.dart';
+import '../utils/api_logger.dart';
+import '../utils/firestore_logger.dart';
 
 class AuthMethods {
   final FirebaseAuth _auth = FirebaseAuth.instance;
   final FirebaseFirestore _firestore = FirebaseFirestore.instance;
+
+  static const int minPasswordLength = 8;
+
+  static const String collegeEmailError =
+      'Please use your @${ProfileUtils.collegeDomain} email address';
 
   // Get current user
   User? get currentUser => _auth.currentUser;
@@ -11,219 +19,123 @@ class AuthMethods {
   // Stream of auth changes
   Stream<User?> get authStateChanges => _auth.authStateChanges();
 
-  // Login user with email and password
+  /// Same rules as the sign-up form: 8+ chars with upper, lower and a digit.
+  static bool isStrongPassword(String password) {
+    return password.length >= minPasswordLength &&
+        RegExp(r'[A-Z]').hasMatch(password) &&
+        RegExp(r'[a-z]').hasMatch(password) &&
+        RegExp(r'[0-9]').hasMatch(password);
+  }
+
+  // Login user with email and password. Navigation is handled by AuthGate.
   Future<String> loginUser({
     required String email,
     required String password,
   }) async {
+    final normalizedEmail = ProfileUtils.normalizeEmail(email);
+    if (normalizedEmail.isEmpty || password.isEmpty) {
+      return "Please fill in all fields";
+    }
+    if (!ProfileUtils.isCollegeEmail(normalizedEmail)) {
+      return collegeEmailError;
+    }
+
     try {
-      // Validate input
-      if (email.isEmpty || password.isEmpty) {
-        return "Please fill in all fields";
-      }
-
-      // Debug: Log the email being used
-      print('Attempting login with email: $email');
-
-      // Check if email is from thapar.edu or thapr.edu domain
-      if (!email.endsWith('@thapar.edu') && !email.endsWith('@thapr.edu')) {
-        return "Please use your thapar.edu or thapr.edu email ID to login";
-      }
-
-      // Sign in with email and password
-      UserCredential userCredential = await _auth.signInWithEmailAndPassword(
-        email: email,
-        password: password,
+      await ApiLogger.track(
+        'Auth',
+        'signInWithEmailAndPassword',
+        () => _auth.signInWithEmailAndPassword(
+          email: normalizedEmail,
+          password: password,
+        ),
+        request: {'email': normalizedEmail}, // password is never logged
+        describeResult: (c) =>
+            {'uid': c.user?.uid, 'emailVerified': c.user?.emailVerified},
       );
-
-      print('Firebase Auth successful for UID: ${userCredential.user?.uid}');
-
-      // Check if user document exists in Firestore
-      DocumentSnapshot userDoc = await _firestore
-          .collection('users')
-          .doc(userCredential.user?.uid)
-          .get();
-
-      if (!userDoc.exists) {
-        print(
-            'User document does not exist in Firestore for UID: ${userCredential.user?.uid}');
-        return "User profile not found. Please sign up first.";
-      }
-
-      print('Login successful for user: ${userCredential.user?.email}');
-      return "Success"; // Login successful
+      return "Success";
     } on FirebaseAuthException catch (e) {
-      print('Firebase Auth Error: ${e.code} - ${e.message}');
       switch (e.code) {
+        // Same message for unknown email and wrong password, so the login
+        // form can't be used to find out who has an account.
         case 'user-not-found':
-          return "No user found with this email. Please sign up first.";
         case 'wrong-password':
-          return "Incorrect password. Please try again.";
+        case 'invalid-credential':
+          return "Invalid email or password. Please check your credentials.";
         case 'invalid-email':
           return "Please enter a valid email address.";
         case 'user-disabled':
           return "This account has been disabled. Contact support.";
         case 'too-many-requests':
           return "Too many failed attempts. Please try again later.";
-        case 'invalid-credential':
-          return "Invalid email or password. Please check your credentials.";
+        case 'network-request-failed':
+          return "No internet connection. Please try again.";
         default:
-          return "Login failed: ${e.message}";
+          return "Login failed. Please try again.";
       }
     } catch (e) {
       print('Unexpected login error: $e');
-      return "An unexpected error occurred: $e";
+      return "Login failed. Please try again.";
     }
   }
 
-  // Sign up user with email, password, and username
-  Future<String> signUpUser({
+  /// Creates the Firebase account. AuthGate then shows VerifyEmailPage, which
+  /// emails a one-time code to the college address (EmailOtpService). The
+  /// profile itself is created after the email is verified (see
+  /// ProfileService.completeProfile), so a half-finished signup can always be
+  /// resumed by logging in.
+  Future<String> createAccount({
     required String email,
     required String password,
-    required String username,
   }) async {
+    final normalizedEmail = ProfileUtils.normalizeEmail(email);
+    if (normalizedEmail.isEmpty || password.isEmpty) {
+      return "Please fill in all fields";
+    }
+    if (!ProfileUtils.isCollegeEmail(normalizedEmail)) {
+      return collegeEmailError;
+    }
+    if (!isStrongPassword(password)) {
+      return "Password must be at least $minPasswordLength characters with "
+          "upper-case, lower-case letters and a number";
+    }
+
     try {
-      // Validate input
-      if (email.isEmpty || password.isEmpty || username.isEmpty) {
-        return "Please fill in all fields";
-      }
-
-      // Check if email is from thapar.edu or thapr.edu domain
-      if (!email.endsWith('@thapar.edu') && !email.endsWith('@thapr.edu')) {
-        return "Please use your thapar.edu or thapr.edu email ID to sign up";
-      }
-
-      // Validate email format
-      if (!RegExp(r'^[\w-\.]+@(thapar|thapr)\.edu$').hasMatch(email)) {
-        return "Please enter a valid @thapar.edu or @thapr.edu email address";
-      }
-
-      // Validate password strength
-      if (password.length < 6) {
-        return "Password must be at least 6 characters long";
-      }
-
-      // Validate username
-      if (username.length < 2) {
-        return "Username must be at least 2 characters long";
-      }
-
-      // Check if username already exists
-      QuerySnapshot usernameQuery = await _firestore
-          .collection('users')
-          .where('username', isEqualTo: username.toLowerCase())
-          .get();
-
-      if (usernameQuery.docs.isNotEmpty) {
-        return "Username already taken. Please choose a different one.";
-      }
-
-      // Create user account
-      UserCredential userCredential =
-          await _auth.createUserWithEmailAndPassword(
-        email: email,
-        password: password,
+      await ApiLogger.track(
+        'Auth',
+        'createUserWithEmailAndPassword',
+        () => _auth.createUserWithEmailAndPassword(
+          email: normalizedEmail,
+          password: password,
+        ),
+        request: {'email': normalizedEmail}, // password is never logged
+        describeResult: (c) => {'uid': c.user?.uid},
       );
-
-      // Update display name
-      await userCredential.user?.updateDisplayName(username);
-
-      // Wait a moment for auth state to propagate
-      await Future.delayed(Duration(milliseconds: 500));
-
-      // Create user document in Firestore
-      await _firestore.collection('users').doc(userCredential.user?.uid).set({
-        'uid': userCredential.user?.uid,
-        'username': username.toLowerCase(),
-        'name': username,
-        'email': email,
-        'photoUrl': '', // Single photo URL for backwards compatibility
-        'createdAt': FieldValue.serverTimestamp(),
-        'photoUrls': <String>[], // Will store Cloudinary URLs
-        'bio': '',
-        'dateOfBirth': null, // Will be set in hobbies page
-        'gender': '',
-        'orientation': '',
-        'interests': <String>[], // Will be set in hobbies page
-        'location': '',
-        'isProfileComplete': false,
-        'isEmailVerified': userCredential.user?.emailVerified ?? false,
-        'lastLoginAt': FieldValue.serverTimestamp(),
-      });
-
-      // Send email verification
-      await userCredential.user?.sendEmailVerification();
-
-      return "Success"; // Sign up successful
+      return "Success";
     } on FirebaseAuthException catch (e) {
       switch (e.code) {
         case 'weak-password':
           return "Password is too weak. Please choose a stronger password.";
         case 'email-already-in-use':
-          return "An account already exists with this email. Please login instead.";
+          return "An account already exists with this email. Please log in instead.";
         case 'invalid-email':
           return "Please enter a valid email address.";
         case 'operation-not-allowed':
           return "Email/password accounts are not enabled. Contact support.";
+        case 'network-request-failed':
+          return "No internet connection. Please try again.";
         default:
-          return "Sign up failed: ${e.message}";
+          return "Sign up failed. Please try again.";
       }
     } catch (e) {
-      // Log the actual error for debugging
       print('Sign up error: $e');
-      return "An unexpected error occurred: $e";
-    }
-  }
-
-  // Verify email
-  Future<String> sendEmailVerification() async {
-    try {
-      User? user = _auth.currentUser;
-      if (user != null && !user.emailVerified) {
-        await user.sendEmailVerification();
-        return "Verification email sent successfully";
-      } else if (user?.emailVerified == true) {
-        return "Email is already verified";
-      } else {
-        return "No user logged in";
-      }
-    } catch (e) {
-      return "Error sending verification email: $e";
-    }
-  }
-
-  // Check if email is verified
-  Future<bool> isEmailVerified() async {
-    User? user = _auth.currentUser;
-    if (user != null) {
-      await user.reload(); // Refresh user data
-      return user.emailVerified;
-    }
-    return false;
-  }
-
-  // Update user profile completion status
-  Future<String> updateProfileCompletionStatus(
-      {required bool isComplete}) async {
-    try {
-      String? uid = getCurrentUserId();
-      if (uid == null) return "No user logged in";
-
-      await _firestore.collection('users').doc(uid).update({
-        'isProfileComplete': isComplete,
-        'lastUpdatedAt': FieldValue.serverTimestamp(),
-      });
-
-      return "Success";
-    } catch (e) {
-      return "Error updating profile: $e";
+      return "Sign up failed. Please try again.";
     }
   }
 
   // Sign out user
   Future<String> signOut() async {
     try {
-      await _auth.signOut();
+      await ApiLogger.track('Auth', 'signOut', _auth.signOut);
       return "Success";
     } catch (e) {
       return "Error signing out: $e";
@@ -245,30 +157,39 @@ class AuthMethods {
     return _auth.currentUser?.uid;
   }
 
-  // Reset password
+  /// Sends Firebase's password reset link. The user resets the password from
+  /// the link in the email; the app never handles the new password.
   Future<String> resetPassword({required String email}) async {
+    final normalizedEmail = ProfileUtils.normalizeEmail(email);
+    if (normalizedEmail.isEmpty) {
+      return "Please enter your email address";
+    }
+    if (!ProfileUtils.isCollegeEmail(normalizedEmail)) {
+      return collegeEmailError;
+    }
+
     try {
-      if (email.isEmpty) {
-        return "Please enter your email address";
-      }
-
-      if (!email.endsWith('@thapar.edu')) {
-        return "Please use your thapar.edu email ID";
-      }
-
-      await _auth.sendPasswordResetEmail(email: email);
-      return "Password reset email sent successfully";
+      await ApiLogger.track(
+        'Auth',
+        'sendPasswordResetEmail',
+        () => _auth.sendPasswordResetEmail(email: normalizedEmail),
+        request: {'email': normalizedEmail},
+      );
+      return "Success";
     } on FirebaseAuthException catch (e) {
       switch (e.code) {
+        // Don't reveal whether an account exists.
         case 'user-not-found':
-          return "No user found with this email address";
+          return "Success";
         case 'invalid-email':
           return "Please enter a valid email address";
+        case 'too-many-requests':
+          return "Too many requests. Please try again later.";
         default:
-          return "Error: ${e.message}";
+          return "Could not send reset email. Please try again.";
       }
     } catch (e) {
-      return "An unexpected error occurred. Please try again.";
+      return "Could not send reset email. Please try again.";
     }
   }
 
@@ -279,7 +200,7 @@ class AuthMethods {
       if (uid == null) return null;
 
       DocumentSnapshot userDoc =
-          await _firestore.collection('users').doc(uid).get();
+          await _firestore.collection('users').doc(uid).loggedGet();
 
       if (userDoc.exists) {
         return userDoc.data() as Map<String, dynamic>?;
@@ -296,7 +217,6 @@ class AuthMethods {
     String? bio,
     String? location,
     String? gender,
-    int? age,
     List<String>? interests,
     List<String>? orientation,
     List<String>? photoUrls,
@@ -306,39 +226,28 @@ class AuthMethods {
       if (uid == null) return "No user logged in";
 
       Map<String, dynamic> updateData = {
-        'lastUpdatedAt': FieldValue.serverTimestamp(),
+        'updatedAt': FieldValue.serverTimestamp(),
       };
 
-      // Only update fields that are provided
+      // Only update fields that are provided. Age is derived from the private
+      // date of birth (ProfileService.runMaintenance), so it isn't editable.
       if (bio != null) updateData['bio'] = bio;
       if (location != null) updateData['location'] = location;
       if (gender != null) updateData['gender'] = gender;
-      if (age != null) updateData['age'] = age;
       if (interests != null) updateData['interests'] = interests;
       if (orientation != null) updateData['orientation'] = orientation;
-      if (photoUrls != null) updateData['photoUrls'] = photoUrls;
+      if (photoUrls != null) {
+        updateData['photoUrls'] = photoUrls;
+        // Keep the primary photo in sync; several screens read photoUrl.
+        updateData['photoUrl'] = photoUrls.isNotEmpty ? photoUrls.first : '';
+      }
 
-      await _firestore.collection('users').doc(uid).update(updateData);
+      await _firestore.collection('users').doc(uid).loggedUpdate(updateData);
 
       return "Success";
     } catch (e) {
       print('Error updating user profile: $e');
-      return "Error updating profile: $e";
-    }
-  }
-
-  // Test Firebase connection
-  Future<String> testFirebaseConnection() async {
-    try {
-      // Test Firestore connection
-      await _firestore.collection('test').doc('connection').set({
-        'timestamp': FieldValue.serverTimestamp(),
-        'message': 'Firebase connection test'
-      });
-
-      return "Firebase connection successful!";
-    } catch (e) {
-      return "Firebase connection failed: $e";
+      return "Could not update profile. Please try again.";
     }
   }
 }

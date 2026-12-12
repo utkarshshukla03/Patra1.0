@@ -3,6 +3,7 @@ import '../pages/homePage.dart';
 import '../pages/discovery.dart';
 import '../pages/profile.dart';
 import '../widgets/simple_liquid_glass_navbar.dart';
+import 'match_notification_handler.dart';
 
 class MainNavigationWrapper extends StatefulWidget {
   const MainNavigationWrapper({Key? key}) : super(key: key);
@@ -13,7 +14,6 @@ class MainNavigationWrapper extends StatefulWidget {
 
 class _MainNavigationWrapperState extends State<MainNavigationWrapper> {
   int _currentIndex = 0;
-  late PageController _pageController;
 
   final List<Widget> _pages = [
     HomePage(),
@@ -42,18 +42,6 @@ class _MainNavigationWrapperState extends State<MainNavigationWrapper> {
     ),
   ];
 
-  @override
-  void initState() {
-    super.initState();
-    _pageController = PageController(initialPage: _currentIndex);
-  }
-
-  @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
-  }
-
   void _onNavItemTapped(int index) {
     // Add bounds checking
     if (index < 0 || index >= _pages.length) {
@@ -63,41 +51,30 @@ class _MainNavigationWrapperState extends State<MainNavigationWrapper> {
     setState(() {
       _currentIndex = index;
     });
-    _pageController.animateToPage(
-      index,
-      duration: Duration(milliseconds: 300),
-      curve: Curves.easeInOut,
-    );
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      extendBody: true, // This allows the body to extend behind the navbar
-      body: Stack(
-        children: [
-          // Page content
-          PageView(
-            controller: _pageController,
-            physics: NeverScrollableScrollPhysics(), // Disable swipe navigation
-            onPageChanged: (index) {
-              // Add bounds checking
-              if (index >= 0 && index < _pages.length) {
-                setState(() {
-                  _currentIndex = index;
-                });
-              }
-            },
-            children: _pages,
-          ),
+    return MatchNotificationHandler(
+      child: Scaffold(
+        extendBody: true, // This allows the body to extend behind the navbar
+        body: Stack(
+          children: [
+            // Page content. IndexedStack keeps each tab alive, so switching
+            // tabs doesn't reload the swipe deck.
+            IndexedStack(
+              index: _currentIndex,
+              children: _pages,
+            ),
 
-          // Simple Liquid Glass Navigation Bar
-          SimpleLiquidGlassNavBar(
-            currentIndex: _currentIndex,
-            onTap: _onNavItemTapped,
-            items: _navItems,
-          ),
-        ],
+            // Simple Liquid Glass Navigation Bar
+            SimpleLiquidGlassNavBar(
+              currentIndex: _currentIndex,
+              onTap: _onNavItemTapped,
+              items: _navItems,
+            ),
+          ],
+        ),
       ),
     );
   }

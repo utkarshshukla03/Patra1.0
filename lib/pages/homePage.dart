@@ -1,13 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_card_swiper/flutter_card_swiper.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:lottie/lottie.dart';
 import 'package:patra_initial/pages/services/chat.dart';
 import '../models/user.dart' as UserModel;
-import '../services/cloudinary_service.dart';
+import '../services/discovery_service.dart';
 import '../services/like_service.dart';
-import '../services/ml_service.dart';
 import '../pages/profile_modal.dart';
 import '../utils/text_utils.dart';
 
@@ -19,164 +16,52 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final CloudinaryService _cloudinaryService = CloudinaryService();
+  // The ML recommendation service isn't deployed yet (see PROJECT_STATUS.md),
+  // so the feed comes straight from Firestore.
+  final DiscoveryService _discoveryService = DiscoveryService();
   List<UserModel.User> users = [];
   bool isLoading = true;
+  bool isLoadingMore = false;
   String? error;
-  bool useMLMatching =
-      true; // ML SERVICE ENABLED - Toggle for ML-powered matching
+  int _deckVersion = 0; // Forces a fresh CardSwiper for each new batch
   final CardSwiperController controller = CardSwiperController();
 
   @override
   void initState() {
     super.initState();
-    print('🚀 ══════════════════════════════════════════════════════════════');
-    print('🚀 PATRA APP STARTING - HOMEPAGE INITIALIZATION');
-    print(
-        '🤖 ML Recommendation System: ${useMLMatching ? 'ENABLED ✅' : 'DISABLED ❌'}');
-    print('🔥 Loading personalized user recommendations...');
-    print('══════════════════════════════════════════════════════════════');
     _loadUsers();
   }
 
-  Future<void> _loadUsers() async {
+  @override
+  void dispose() {
+    controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadUsers({bool reset = true}) async {
+    if (reset) _discoveryService.reset();
+    setState(() {
+      if (reset) isLoading = true;
+      isLoadingMore = !reset;
+      error = null;
+    });
+
     try {
+      final usersData = await _discoveryService.nextBatch(count: 20);
+      if (!mounted) return;
       setState(() {
-        isLoading = true;
-        error = null;
-      });
-
-      print(
-          '🏠 HomePage: Loading users with ML matching ${useMLMatching ? 'ENABLED' : 'DISABLED'}');
-
-      // Use ML-powered matching when available
-      final List<Map<String, dynamic>> usersData = useMLMatching
-          ? await _cloudinaryService.getMLPoweredMatches(count: 20)
-          : await _cloudinaryService.getUsersForMatching();
-
-      print(
-          '🏠 HomePage: Received ${usersData.length} users from ${useMLMatching ? 'ML service' : 'regular matching'}');
-
-      List<UserModel.User> loadedUsers = [];
-
-      // Helper function to safely convert to List<String>
-      List<String>? safeStringList(dynamic value) {
-        if (value == null) return null;
-        if (value is List) {
-          return value
-              .map((e) => e?.toString() ?? '')
-              .where((s) => s.isNotEmpty)
-              .toList();
-        }
-        if (value is String && value.isNotEmpty) {
-          return [value];
-        }
-        return null;
-      }
-
-      for (var userData in usersData) {
-        // Debug: Check age data
-        // print(
-        //     'User ${userData['username']}: age = ${userData['age']}, type = ${userData['age'].runtimeType}');
-
-        // Parse age more safely
-        int? parsedAge;
-        if (userData['age'] != null) {
-          if (userData['age'] is int) {
-            parsedAge = userData['age'];
-          } else if (userData['age'] is double) {
-            parsedAge = userData['age'].toInt();
-          } else if (userData['age'] is String) {
-            parsedAge = int.tryParse(userData['age']);
-          }
-        }
-        // print('User ${userData['username']}: parsedAge = $parsedAge');
-
-        // No need to check hasUserSwiped individually - it's already filtered in the service
-        final user = UserModel.User(
-          email: userData['email'] ?? '',
-          uid: userData['uid'] ?? '',
-          photoUrl: userData['photoUrl'] ?? '',
-          username: userData['username'] ?? '',
-          bio: userData['bio'],
-          age: parsedAge,
-          gender: userData['gender'],
-          orientation: safeStringList(userData['orientation']),
-          interests: safeStringList(userData['interests']),
-          location: userData['location'],
-          photoUrls: safeStringList(userData['photoUrls']),
-          dateOfBirth: userData['dateOfBirth'] != null
-              ? (userData['dateOfBirth'] as Timestamp?)?.toDate()
-              : null,
-        );
-        loadedUsers.add(user);
-      }
-
-      print(
-          '🏠 HomePage: Successfully converted ${loadedUsers.length} users for display');
-
-      if (useMLMatching && loadedUsers.isNotEmpty) {
-        print(
-            '🎉 ══════════════════════════════════════════════════════════════');
-        print(
-            '🤖 ML ALGORITHM CONFIRMED: Successfully loaded ML recommendations!');
-        print('📱 USERS NOW DISPLAYED IN THE APP:');
-
-        for (int i = 0; i < loadedUsers.length && i < 8; i++) {
-          final user = loadedUsers[i];
-          print('   🔥 Card #${i + 1}: ${user.username} (${user.age} years)');
-          print('      📍 Location: ${user.location ?? 'Unknown'}');
-          print('      💝 Interests: ${user.interests?.join(', ') ?? 'None'}');
-          print('      📱 Gender: ${user.gender ?? 'Not specified'}');
-          print('      📸 Photos: ${user.photoUrls?.length ?? 0} uploaded');
-          if (i < 3) print('      ─────────────────────────────────────');
-        }
-
-        print(
-            '🎯 Total ML-recommended profiles ready for swiping: ${loadedUsers.length}');
-        print('══════════════════════════════════════════════════════════════');
-      } else if (!useMLMatching) {
-        print('📋 Regular matching mode - ML disabled');
-      } else {
-        print('⚠️  No ML recommendations available - check ML service');
-      }
-
-      // Filter out users that have already been swiped (parallel processing for performance)
-      print(
-          '🔍 Filtering ${loadedUsers.length} users to remove already swiped...');
-
-      final List<Future<bool>> swipeChecks = loadedUsers
-          .map((user) => LikeService.hasAlreadySwiped(user.uid))
-          .toList();
-
-      final List<bool> swipeResults = await Future.wait(swipeChecks);
-
-      List<UserModel.User> filteredUsers = [];
-      for (int i = 0; i < loadedUsers.length; i++) {
-        if (!swipeResults[i]) {
-          filteredUsers.add(loadedUsers[i]);
-        }
-      }
-
-      print(
-          '📊 Filtered to ${filteredUsers.length} unswipped users out of ${loadedUsers.length} total');
-
-      setState(() {
-        users = filteredUsers;
+        users = usersData.map((data) => UserModel.User.fromMap(data)).toList();
+        _deckVersion++;
         isLoading = false;
+        isLoadingMore = false;
       });
     } catch (e) {
-      print('❌ ══════════════════════════════════════════════════════════════');
-      print('❌ ERROR: Failed to load users');
-      print('🔍 Error details: $e');
-      print(
-          '💡 This might indicate ML service is down or Firebase connection issue');
-      print('🔄 App will retry when user refreshes');
-      print('══════════════════════════════════════════════════════════════');
-
+      print('❌ Failed to load users: $e');
+      if (!mounted) return;
       setState(() {
-        error = 'Failed to load users: $e';
+        error = 'Could not load profiles. Check your connection and try again.';
         isLoading = false;
+        isLoadingMore = false;
       });
     }
   }
@@ -192,72 +77,48 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> _handleSwipeAction(
       int index, CardSwiperDirection direction) async {
-    if (index >= 0 && index < users.length) {
-      final bool isLike = direction == CardSwiperDirection.right;
-      final bool isSuperLike = direction == CardSwiperDirection.top;
-      final bool isDislike = direction == CardSwiperDirection.left;
-      final String targetUserId = users[index].uid;
+    if (index < 0 || index >= users.length) return;
 
-      // Save the swipe action using new LikeService
-      bool success = false;
-      if (isSuperLike) {
-        success = await LikeService.sendSuperLike(targetUserId);
-      } else if (isLike) {
-        success = await LikeService.sendLike(targetUserId);
-      } else if (isDislike) {
-        success = await LikeService.sendDislike(targetUserId);
-      }
+    final swipedUser = users[index];
+    final bool isLike = direction == CardSwiperDirection.right;
+    final bool isSuperLike = direction == CardSwiperDirection.top;
+    final bool isDislike = direction == CardSwiperDirection.left;
+    _discoveryService.markSeen(swipedUser.uid);
 
-      // Record interaction for ML learning
-      if (useMLMatching) {
-        String action;
-        if (isSuperLike) {
-          action = 'superlike';
-        } else if (isLike) {
-          action = 'like';
-        } else {
-          action = 'dislike';
-        }
+    bool success = false;
+    if (isSuperLike) {
+      success = await LikeService.sendSuperLike(swipedUser.uid);
+    } else if (isLike) {
+      success = await LikeService.sendLike(swipedUser.uid);
+    } else if (isDislike) {
+      success = await LikeService.sendDislike(swipedUser.uid);
+    }
 
-        print('🎯 ═══ USER INTERACTION DETECTED ═══');
-        print('👤 User Action: ${action.toUpperCase()}');
-        print(
-            '🎭 Target: ${users[index].username} (${users[index].age}) from ${users[index].location}');
-        print('🤖 Recording to ML backend for learning...');
+    if (!mounted) return;
+    final name = TextUtils.formatUsername(swipedUser.username);
+    if (!success) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save your swipe on $name. Try again later.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } else if (isLike || isSuperLike) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('You ${isSuperLike ? 'super liked' : 'liked'} $name!'),
+          duration: const Duration(seconds: 1),
+          backgroundColor: isSuperLike ? Colors.blue : Colors.green,
+        ),
+      );
+    }
+  }
 
-        // Record the interaction asynchronously (don't wait for it)
-        final currentUser = FirebaseAuth.instance.currentUser;
-        if (currentUser != null) {
-          MLService.recordInteraction(
-            currentUser.uid, // current user ID from Firebase Auth
-            targetUserId,
-            action,
-          ).then((_) {
-            print(
-                '✅ ML Learning: Successfully recorded $action for ${users[index].username}');
-            print(
-                '🧠 Algorithm will improve future recommendations based on this preference');
-            print(
-                '═══════════════════════════════════════════════════════════');
-          }).catchError((e) {
-            print('❌ ML Learning: Failed to record ML interaction: $e');
-            print(
-                '═══════════════════════════════════════════════════════════');
-          });
-        }
-      }
-
-      if (success && (isLike || isSuperLike)) {
-        // Show a quick animation or message for likes/superlikes
-        final actionText = isSuperLike ? 'super liked' : 'liked';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('You $actionText ${users[index].username}!'),
-            duration: Duration(seconds: 1),
-            backgroundColor: isSuperLike ? Colors.blue : Colors.green,
-          ),
-        );
-      }
+  void _onDeckEnd() {
+    if (_discoveryService.hasMore) {
+      _loadUsers(reset: false);
+    } else if (mounted) {
+      setState(() => users = []);
     }
   }
 
@@ -352,7 +213,7 @@ class _HomePageState extends State<HomePage> {
   }
 
   Widget _buildBody() {
-    if (isLoading) {
+    if (isLoading || isLoadingMore) {
       return Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
@@ -420,12 +281,12 @@ class _HomePageState extends State<HomePage> {
             Icon(Icons.people_outline, size: 64, color: Colors.grey),
             SizedBox(height: 16),
             Text(
-              'No new people in your area',
+              'You\'re all caught up',
               style: TextStyle(fontSize: 18, color: Colors.grey),
             ),
             SizedBox(height: 8),
             Text(
-              'Check back later for new profiles!',
+              'Check back later for new people on campus.',
               style: TextStyle(fontSize: 14, color: Colors.grey),
             ),
             SizedBox(height: 16),
@@ -442,13 +303,6 @@ class _HomePageState extends State<HomePage> {
       );
     }
 
-    // Double-check users count before creating CardSwiper
-    if (users.length == 0) {
-      return Center(
-        child: Text('No profiles available'),
-      );
-    }
-
     return Container(
       margin:
           EdgeInsets.only(bottom: 80), // Reduced margin since no action buttons
@@ -457,17 +311,22 @@ class _HomePageState extends State<HomePage> {
           padding: EdgeInsets.all(12), // Reduced padding for larger cards
           child: users.isNotEmpty && users.length > 0
               ? CardSwiper(
+                  key: ValueKey(_deckVersion),
                   controller: controller,
                   cardsCount: users.length,
+                  numberOfCardsDisplayed: users.length < 3 ? users.length : 3,
                   onSwipe: _onSwipe,
+                  onEnd: _onDeckEnd,
                   cardBuilder:
                       (context, index, horizontalThreshold, verticalThreshold) {
                     return _buildUserCard(users[index], horizontalThreshold);
                   },
                   isLoop: false,
-                  allowedSwipeDirection: AllowedSwipeDirection.symmetric(
-                    horizontal: true,
-                    vertical: true,
+                  // left = pass, right = like, up = super like
+                  allowedSwipeDirection: const AllowedSwipeDirection.only(
+                    left: true,
+                    right: true,
+                    up: true,
                   ),
                 )
               : Center(
@@ -510,10 +369,14 @@ class _HomePageState extends State<HomePage> {
                 height: double.infinity,
                 decoration: BoxDecoration(
                   image: DecorationImage(
-                    image: NetworkImage(user.primaryPhotoUrl.isNotEmpty
-                        ? user.primaryPhotoUrl
-                        : 'https://via.placeholder.com/400x600?text=No+Image'),
-                    fit: BoxFit.cover,
+                    image: user.primaryPhotoUrl.isNotEmpty
+                        ? NetworkImage(user.primaryPhotoUrl)
+                        : const AssetImage('assets/Patra_logo.png')
+                            as ImageProvider,
+                    fit: user.primaryPhotoUrl.isNotEmpty
+                        ? BoxFit.cover
+                        : BoxFit.contain,
+                    onError: (_, __) {},
                   ),
                 ),
               ),
@@ -558,7 +421,9 @@ class _HomePageState extends State<HomePage> {
                     children: [
                       // Name and age
                       Text(
-                        '${TextUtils.formatUsername(user.username)}, ${user.calculatedAge}',
+                        user.ageLabel.isNotEmpty
+                            ? '${TextUtils.formatUsername(user.username)}, ${user.ageLabel}'
+                            : TextUtils.formatUsername(user.username),
                         style: TextStyle(
                           color: Colors.white,
                           fontSize: 28,
@@ -660,39 +525,6 @@ class _HomePageState extends State<HomePage> {
                 ),
               ),
 
-              // ML recommendation badge (top left)
-              if (useMLMatching)
-                Positioned(
-                  top: 16,
-                  left: 16,
-                  child: Container(
-                    padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: Colors.purple.withOpacity(0.9),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.white.withOpacity(0.3)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.psychology,
-                          color: Colors.white,
-                          size: 12,
-                        ),
-                        SizedBox(width: 4),
-                        Text(
-                          'AI Pick',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
             ],
           ),
         ),

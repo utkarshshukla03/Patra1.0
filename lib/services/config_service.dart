@@ -108,15 +108,9 @@ class ConfigService {
           defaultValue: 'patra_dating_app')
       : dotenv.env['CLOUDINARY_UPLOAD_PRESET'] ?? '';
 
-  static String get cloudinaryApiKey => kIsWeb
-      ? const String.fromEnvironment('CLOUDINARY_API_KEY',
-          defaultValue: '893895154948756')
-      : dotenv.env['CLOUDINARY_API_KEY'] ?? '';
-
-  static String get cloudinaryApiSecret => kIsWeb
-      ? const String.fromEnvironment('CLOUDINARY_API_SECRET',
-          defaultValue: 'YeHOnCzBdSXjc_lXn8tOYoGIH-k')
-      : dotenv.env['CLOUDINARY_API_SECRET'] ?? '';
+  // The Cloudinary API key/secret must never ship in the app: anything
+  // compiled into the client (including the web JS bundle) is public. Uploads
+  // use the unsigned preset above; signed operations belong on a server.
 
   // ========================================
   // �️ MAPBOX CONFIGURATION
@@ -127,19 +121,11 @@ class ConfigService {
           defaultValue: 'pk.your_mapbox_access_token_here')
       : dotenv.env['MAPBOX_ACCESS_TOKEN'] ?? '';
 
-  static String get mapboxSecretToken => kIsWeb
-      ? const String.fromEnvironment('MAPBOX_SECRET_TOKEN',
-          defaultValue: 'sk.your_mapbox_secret_token_here')
-      : dotenv.env['MAPBOX_SECRET_TOKEN'] ?? '';
-
   // ========================================
   // �🔐 SECURITY & AUTHENTICATION
   // ========================================
 
-  static String get jwtSecret => dotenv.env['JWT_SECRET'] ?? '';
-  static String get jwtRefreshSecret => dotenv.env['JWT_REFRESH_SECRET'] ?? '';
-  static String get encryptionKey => dotenv.env['ENCRYPTION_KEY'] ?? '';
-  static String get appSecret => dotenv.env['APP_SECRET'] ?? '';
+  // Server secrets (JWT, encryption keys, ...) do not belong in the client.
 
   // ========================================
   // 🏗️  DEVELOPMENT ENVIRONMENT

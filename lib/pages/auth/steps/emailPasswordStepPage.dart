@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
+import 'signup_widgets.dart';
 import 'dart:async';
+import '../../../resources/auth_method.dart';
+import '../../../utils/profile_utils.dart';
 
 class EmailPasswordStepPage extends StatefulWidget {
-  final Function(String, String) onNext;
+  /// Creates the account. Returns an error message, or null on success.
+  final Future<String?> Function(String, String) onNext;
   final VoidCallback onBack;
   final bool showBackButton;
 
@@ -171,29 +175,22 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
     });
   }
 
-  bool _validatePassword(String password) {
-    if (password.length < 8) return false;
-    if (!password.contains(RegExp(r'[A-Z]'))) return false;
-    if (!password.contains(RegExp(r'[a-z]'))) return false;
-    if (!password.contains(RegExp(r'[0-9]'))) return false;
-    return true;
-  }
+  bool _validatePassword(String password) =>
+      AuthMethods.isStrongPassword(password);
 
-  void _debouncedSetState(VoidCallback callback) {
-    _debounceTimer?.cancel();
-    _debounceTimer = Timer(const Duration(milliseconds: 100), () {
-      if (mounted) {
-        setState(callback);
-      }
-    });
-  }
+  bool _isRequirementsDialogOpen = false;
 
   void _showPasswordRequirementsDialog() {
+    if (_isRequirementsDialogOpen) return;
+    _isRequirementsDialogOpen = true;
+    BuildContext? dialogContext;
+
     showDialog(
       context: context,
       barrierDismissible: true,
       barrierColor: Colors.black.withOpacity(0.3),
       builder: (BuildContext context) {
+        dialogContext = context;
         return GestureDetector(
           onTap: () => Navigator.of(context).pop(),
           child: Scaffold(
@@ -279,12 +276,14 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
           ),
         );
       },
-    );
+    ).then((_) => _isRequirementsDialogOpen = false);
 
-    // Auto dismiss after 3 seconds
+    // Auto dismiss after 3 seconds - only the dialog itself, never the page
+    // underneath (it may already have been closed by a tap).
     Future.delayed(Duration(seconds: 3), () {
-      if (Navigator.canPop(context)) {
-        Navigator.of(context).pop();
+      final ctx = dialogContext;
+      if (_isRequirementsDialogOpen && ctx != null && ctx.mounted) {
+        Navigator.of(ctx).pop();
       }
     });
   }
@@ -315,7 +314,7 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
     );
   }
 
-  void _validateAndProceed() {
+  Future<void> _validateAndProceed() async {
     setState(() {
       _hasEmailError = false;
       _hasPasswordError = false;
@@ -335,11 +334,8 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
     if (email.isEmpty) {
       _shakeEmailField("Please enter your email address");
       hasError = true;
-    } else if (!email.endsWith('@thapar.edu')) {
-      _shakeEmailField("Please use your @thapar.edu email address");
-      hasError = true;
-    } else if (!RegExp(r'^[^@]+@[^@]+\.[^@]+').hasMatch(email)) {
-      _shakeEmailField("Please enter a valid email address");
+    } else if (!ProfileUtils.isCollegeEmail(email)) {
+      _shakeEmailField(AuthMethods.collegeEmailError);
       hasError = true;
     }
 
@@ -361,8 +357,19 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
       hasError = true;
     }
 
-    if (!hasError) {
-      widget.onNext(email, password);
+    if (hasError || _isLoading) return;
+
+    setState(() => _isLoading = true);
+    final error = await widget.onNext(email, password);
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+
+    if (error != null) {
+      if (error.toLowerCase().contains('password')) {
+        _shakePasswordField(error);
+      } else {
+        _shakeEmailField(error);
+      }
     }
   }
 
@@ -377,6 +384,8 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
     bool isPassword = false,
     bool? isPasswordVisible,
     VoidCallback? togglePasswordVisibility,
+    TextInputType? keyboardType,
+    Iterable<String>? autofillHints,
   }) {
     return AnimatedBuilder(
       animation: shakeAnimation,
@@ -409,6 +418,10 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
                   controller: controller,
                   focusNode: focusNode,
                   obscureText: isPassword && !(isPasswordVisible ?? false),
+                  keyboardType: keyboardType,
+                  autofillHints: autofillHints,
+                  autocorrect: false,
+                  enableSuggestions: !isPassword,
                   style: TextStyle(
                     fontSize: 16,
                     color: Colors.grey[800],
@@ -485,167 +498,108 @@ class _EmailPasswordStepPageState extends State<EmailPasswordStepPage>
   Widget build(BuildContext context) {
     return FadeTransition(
       opacity: _fadeAnimation,
-      child: SingleChildScrollView(
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 25.0),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: MediaQuery.of(context).size.height -
-                  MediaQuery.of(context).padding.top,
-            ),
-            child: IntrinsicHeight(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(height: 40),
-
-                  // Back button (conditional)
-                  if (widget.showBackButton)
-                    GestureDetector(
-                      onTap: widget.onBack,
-                      child: Container(
-                        padding: EdgeInsets.all(10),
-                        child: Icon(
-                          Icons.arrow_back_ios,
-                          color: Colors.grey[600],
-                          size: 24,
-                        ),
-                      ),
-                    ),
-
-                  SizedBox(height: widget.showBackButton ? 40 : 80),
-
-                  // Heading
-                  Text(
-                    'Your Credentials',
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.grey[800],
-                      height: 1.3,
-                    ),
-                  ),
-
-                  SizedBox(height: 15),
-
-                  Text(
-                    'We\'ll use your Thapar email to keep your account secure',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Colors.grey[600],
-                      height: 1.4,
-                    ),
-                  ),
-
-                  SizedBox(height: 40),
-
-                  // Email field
-                  _buildTextField(
-                    controller: _emailController,
-                    hintText: 'Enter your @thapar.edu email',
-                    icon: Icons.email_outlined,
-                    hasError: _hasEmailError,
-                    errorText: _emailErrorText,
-                    shakeAnimation: _emailShakeAnimation,
-                    focusNode: _emailFocusNode,
-                  ),
-
-                  SizedBox(height: 25),
-
-                  // Password field
-                  _buildTextField(
-                    controller: _passwordController,
-                    hintText: 'Create a strong password',
-                    icon: Icons.lock_outline,
-                    hasError: _hasPasswordError,
-                    errorText: _passwordErrorText,
-                    shakeAnimation: _passwordShakeAnimation,
-                    focusNode: _passwordFocusNode,
-                    isPassword: true,
-                    isPasswordVisible: _isPasswordVisible,
-                    togglePasswordVisibility: () {
-                      setState(() {
-                        _isPasswordVisible = !_isPasswordVisible;
-                      });
-                    },
-                  ),
-
-                  SizedBox(height: 25),
-
-                  // Confirm password field
-                  _buildTextField(
-                    controller: _confirmPasswordController,
-                    hintText: 'Confirm your password',
-                    icon: Icons.lock_outline,
-                    hasError: _hasConfirmPasswordError,
-                    errorText: _confirmPasswordErrorText,
-                    shakeAnimation: _confirmPasswordShakeAnimation,
-                    focusNode: _confirmPasswordFocusNode,
-                    isPassword: true,
-                    isPasswordVisible: _isConfirmPasswordVisible,
-                    togglePasswordVisibility: () {
-                      setState(() {
-                        _isConfirmPasswordVisible = !_isConfirmPasswordVisible;
-                      });
-                    },
-                  ),
-
-                  SizedBox(height: 20),
-
-                  // Continue button
-                  Container(
-                    width: double.infinity,
-                    margin: EdgeInsets.only(bottom: 30),
-                    child: GestureDetector(
-                      onTap: _isLoading ? null : _validateAndProceed,
-                      child: Container(
-                        padding: EdgeInsets.symmetric(vertical: 18),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: _isLoading
-                                ? [Colors.grey[400]!, Colors.grey[500]!]
-                                : [Colors.pink, Colors.pink.shade700],
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                          ),
-                          borderRadius: BorderRadius.circular(20),
-                          boxShadow: [
-                            BoxShadow(
-                              color: (_isLoading ? Colors.grey : Colors.pink)
-                                  .withOpacity(0.3),
-                              spreadRadius: 2,
-                              blurRadius: 10,
-                              offset: Offset(0, 3),
-                            ),
-                          ],
-                        ),
-                        child: Center(
-                          child: _isLoading
-                              ? SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(
-                                    color: Colors.white,
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : Text(
-                                  'Continue',
-                                  style: TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 18,
-                                    fontWeight: FontWeight.bold,
-                                    letterSpacing: 1,
-                                  ),
-                                ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
+      child: SignupStepBody(
+        actions: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SignupActions(
+              primary: SignupPrimaryButton(
+                label: 'Continue',
+                isLoading: _isLoading,
+                onPressed: _validateAndProceed,
               ),
             ),
-          ),
+            if (widget.showBackButton)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Center(
+                  child: TextButton(
+                    style: TextButton.styleFrom(foregroundColor: Colors.pink),
+                    onPressed: widget.onBack,
+                    child: const Text('Already have an account? Log in'),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.showBackButton)
+              SignupBackButton(onPressed: widget.onBack)
+            else
+              const SizedBox(height: 24),
+            const SizedBox(height: 16),
+            const SignupHeading(
+              title: 'Create your account',
+              subtitle:
+                  'Use your @thapar.edu email. We\'ll send a 6-digit code to it to confirm you\'re a student.',
+            ),
+            const SizedBox(height: 32),
+
+            // Email field
+            _buildTextField(
+              controller: _emailController,
+              hintText: 'yourname@thapar.edu',
+              icon: Icons.email_outlined,
+              hasError: _hasEmailError,
+              errorText: _emailErrorText,
+              shakeAnimation: _emailShakeAnimation,
+              focusNode: _emailFocusNode,
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.email],
+            ),
+
+            const SizedBox(height: 20),
+
+            // Password field
+            _buildTextField(
+              controller: _passwordController,
+              hintText: 'Create a password',
+              icon: Icons.lock_outline,
+              hasError: _hasPasswordError,
+              errorText: _passwordErrorText,
+              shakeAnimation: _passwordShakeAnimation,
+              focusNode: _passwordFocusNode,
+              isPassword: true,
+              isPasswordVisible: _isPasswordVisible,
+              autofillHints: const [AutofillHints.newPassword],
+              togglePasswordVisibility: () {
+                setState(() {
+                  _isPasswordVisible = !_isPasswordVisible;
+                });
+              },
+            ),
+
+            Padding(
+              padding: const EdgeInsets.only(left: 20, top: 8),
+              child: Text(
+                'At least 8 characters, with upper-case, lower-case and a number',
+                style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+              ),
+            ),
+
+            const SizedBox(height: 20),
+
+            // Confirm password field
+            _buildTextField(
+              controller: _confirmPasswordController,
+              hintText: 'Confirm your password',
+              icon: Icons.lock_outline,
+              hasError: _hasConfirmPasswordError,
+              errorText: _confirmPasswordErrorText,
+              shakeAnimation: _confirmPasswordShakeAnimation,
+              focusNode: _confirmPasswordFocusNode,
+              isPassword: true,
+              isPasswordVisible: _isConfirmPasswordVisible,
+              autofillHints: const [AutofillHints.newPassword],
+              togglePasswordVisibility: () {
+                setState(() {
+                  _isConfirmPasswordVisible = !_isConfirmPasswordVisible;
+                });
+              },
+            ),
+          ],
         ),
       ),
     );

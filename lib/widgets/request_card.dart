@@ -1,7 +1,10 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import '../models/like_request.dart';
+import '../models/user.dart' as user_model;
 import '../pages/profile_modal.dart';
-import '../pages/chat_thread_page.dart';
+import 'user_avatar.dart';
+import '../utils/firestore_logger.dart';
 
 class RequestCard extends StatefulWidget {
   final LikeRequest request;
@@ -60,29 +63,34 @@ class _RequestCardState extends State<RequestCard>
     widget.onAccept();
   }
 
-  void _viewProfile() {
-    // Get the full user data from the request (which comes from Firebase)
-    final fullUserData = widget.request.fullUserData ?? {};
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => ProfileModal(
-        userId: widget.request.fromUserId,
-        requestUserData: {
-          'name': widget.request.fromUserName,
-          'age': widget.request.fromUserAge,
-          'bio': widget.request.fromUserBio,
-          'photo': widget.request.fromUserPhoto,
-          'interests': fullUserData['interests'] ?? [],
-          'location': fullUserData['location'] ?? 'Unknown location',
-          'gender': fullUserData['gender'] ?? '',
-          'orientation': fullUserData['orientation'] ?? [],
-          'photoUrls': fullUserData['photoUrls'] ?? [], // Add this line!
-        },
-      ),
-    );
+  Future<void> _viewProfile() async {
+    // Load the sender's current public profile so the modal shows all photos
+    // and details (the request itself only carries a small snapshot).
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(widget.request.fromUserId)
+          .loggedGet();
+      if (!mounted) return;
+      if (!doc.exists) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('This profile is no longer available')),
+        );
+        return;
+      }
+      showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        backgroundColor: Colors.transparent,
+        builder: (context) =>
+            ProfileModal(user: user_model.User.fromSnap(doc)),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not load profile. Try again.')),
+      );
+    }
   }
 
   String _getTimeAgo() {
@@ -193,17 +201,9 @@ class _RequestCardState extends State<RequestCard>
                         Row(
                           children: [
                             // Profile image
-                            Container(
-                              width: 60,
-                              height: 60,
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(30),
-                                image: DecorationImage(
-                                  image: NetworkImage(
-                                      widget.request.fromUserPhoto),
-                                  fit: BoxFit.cover,
-                                ),
-                              ),
+                            UserAvatar(
+                              photoUrl: widget.request.fromUserPhoto,
+                              radius: 30,
                             ),
                             const SizedBox(width: 16),
 
@@ -214,21 +214,28 @@ class _RequestCardState extends State<RequestCard>
                                 children: [
                                   Row(
                                     children: [
-                                      Text(
-                                        widget.request.fromUserName,
-                                        style: const TextStyle(
-                                          fontSize: 18,
-                                          fontWeight: FontWeight.w700,
+                                      Flexible(
+                                        child: Text(
+                                          widget.request.fromUserName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 18,
+                                            fontWeight: FontWeight.w700,
+                                          ),
                                         ),
                                       ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        '${widget.request.fromUserAge}',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          color: Colors.grey.shade600,
+                                      if (widget.request.fromUserAge !=
+                                          null) ...[
+                                        const SizedBox(width: 8),
+                                        Text(
+                                          '${widget.request.fromUserAge}',
+                                          style: TextStyle(
+                                            fontSize: 16,
+                                            color: Colors.grey.shade600,
+                                          ),
                                         ),
-                                      ),
+                                      ],
                                     ],
                                   ),
                                   const SizedBox(height: 4),

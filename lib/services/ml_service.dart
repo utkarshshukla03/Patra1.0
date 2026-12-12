@@ -1,12 +1,30 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
-import 'package:flutter/foundation.dart';
+
+import '../utils/api_logger.dart';
 
 class MLService {
-  static const String _baseUrl = kDebugMode
-      ? 'http://localhost:5000/api' // Development
-      : 'https://your-ml-api-url.com/api'; // Production
+  /// ML backend root, taken only from PATRA_ML_BASE_URL in .env.
+  /// .env is not bundled as an asset; pass it at build/run time:
+  ///   flutter run --dart-define-from-file=.env
+  static const String _mlRoot = String.fromEnvironment('PATRA_ML_BASE_URL');
+
+  static String get _baseUrl {
+    if (_mlRoot.isEmpty) {
+      throw StateError(
+        'PATRA_ML_BASE_URL is not set. Add it to .env and run with '
+        '--dart-define-from-file=.env',
+      );
+    }
+    final root = _mlRoot.endsWith('/')
+        ? _mlRoot.substring(0, _mlRoot.length - 1)
+        : _mlRoot;
+    return '$root/api';
+  }
+
+  /// Logs every request/response to the console in debug builds.
+  static final http.Client _client = LoggingHttpClient();
 
   static const Duration _timeout = Duration(seconds: 30);
 
@@ -22,7 +40,7 @@ class MLService {
           '🤖 ML Service: Fetching recommendations for user $userId (count: $count)');
       print('🌐 ML Service: API URL: $url');
 
-      final response = await http.get(
+      final response = await _client.get(
         url,
         headers: {
           'Content-Type': 'application/json',
@@ -98,7 +116,7 @@ class MLService {
       print(
           '🤖 ML Service: Recording interaction $userId -> $targetId ($action)');
 
-      final response = await http
+      final response = await _client
           .post(
             url,
             headers: {
@@ -138,7 +156,7 @@ class MLService {
       print('🔍 ML Service: Checking health at $_baseUrl/health');
       final url = Uri.parse('$_baseUrl/health');
 
-      final response = await http.get(
+      final response = await _client.get(
         url,
         headers: {'Accept': 'application/json'},
       ).timeout(const Duration(seconds: 5));
@@ -173,7 +191,7 @@ class MLService {
     try {
       final url = Uri.parse('$_baseUrl/users/$userId/stats');
 
-      final response = await http.get(
+      final response = await _client.get(
         url,
         headers: {
           'Content-Type': 'application/json',

@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
-import 'pages/auth/loginPage.dart';
 import 'services/config_service.dart';
-import 'services/story_service.dart';
-import 'widgets/match_notification_handler.dart';
+import 'utils/api_logger.dart';
+import 'widgets/auth_gate.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -26,11 +26,17 @@ void main() async {
       print('🔥 Firebase already initialized!');
     }
 
+    // Log every sign-in / sign-out (debug builds only).
+    if (ApiLogger.enabled) {
+      FirebaseAuth.instance.authStateChanges().listen((user) => ApiLogger.write(
+          '● Auth › state: ${user == null ? 'signed out' : 'signed in as ${user.uid}'}'));
+    }
+
     // Validate configuration
     ConfigService.validateConfiguration();
 
-    // Initialize automatic story cleanup
-    StoryService.initializeAutoCleanup();
+    // Expired stories are filtered out by queries; deleting them is a
+    // server-side job (Firestore TTL policy on `expiresAt`).
 
     runApp(const MyApp());
   } catch (e) {
@@ -44,10 +50,9 @@ void main() async {
             children: [
               Icon(Icons.error, size: 64, color: Colors.red),
               SizedBox(height: 16),
-              Text('Failed to initialize app'),
-              Text('Error: $e'),
-              SizedBox(height: 16),
-              Text('Please check your .env and api_keys.env files'),
+              Text('Failed to start Patra'),
+              SizedBox(height: 8),
+              Text('Please check your connection and try again.'),
             ],
           ),
         ),
@@ -66,9 +71,8 @@ class MyApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       title: 'Patra',
       theme: ThemeData(primarySwatch: Colors.grey),
-      home: MatchNotificationHandler(
-        child: LoginPage(),
-      ),
+      // AuthGate picks login / verify email / profile setup / main app.
+      home: const AuthGate(),
     );
   }
 }

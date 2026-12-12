@@ -4,7 +4,6 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:geolocator/geolocator.dart';
 import 'package:image_picker/image_picker.dart';
 import '../services/story_service.dart';
-import '../services/cloudinary_service.dart';
 import '../resources/auth_method.dart';
 import '../models/user.dart' as UserModel;
 import '../widgets/glassmorphism_loading_dialog.dart';
@@ -168,6 +167,7 @@ class _StoryEditPageState extends State<StoryEditPage> {
   Future<void> _getCurrentLocation() async {
     try {
       bool serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!mounted) return;
       if (!serviceEnabled) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Location services are disabled')),
@@ -176,8 +176,10 @@ class _StoryEditPageState extends State<StoryEditPage> {
       }
 
       LocationPermission permission = await Geolocator.checkPermission();
+      if (!mounted) return;
       if (permission == LocationPermission.denied) {
         permission = await Geolocator.requestPermission();
+        if (!mounted) return;
         if (permission == LocationPermission.denied) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(content: Text('Location permissions are denied')),
@@ -196,11 +198,12 @@ class _StoryEditPageState extends State<StoryEditPage> {
       }
 
       Position position = await Geolocator.getCurrentPosition();
+      if (!mounted) return;
       setState(() {
         _currentPosition = position;
         _isLocationEnabled = true;
-        _locationName =
-            'Lat: ${position.latitude.toStringAsFixed(4)}, Lng: ${position.longitude.toStringAsFixed(4)}';
+        // Never show raw coordinates; StoryService rounds them (~100 m).
+        _locationName = 'Nearby';
       });
     } catch (e) {
       print('Error getting location: $e');
@@ -248,56 +251,28 @@ class _StoryEditPageState extends State<StoryEditPage> {
         return;
       }
 
-      // Upload image to Cloudinary
-      String? imageUrl;
-      if (kIsWeb) {
-        // For web, we'll use the imagePath directly for now
-        // In production, you'd want to upload to Cloudinary properly
-        imageUrl = widget.imagePath;
-      } else {
-        File imageFileForUpload = File(widget.imagePath);
-        imageUrl = await CloudinaryService().uploadImage(imageFileForUpload);
-      }
-
-      if (imageUrl == null) {
-        throw Exception('Failed to process image');
-      }
-
       // Upload story using StoryService createStory method
       final currentUserData = await AuthMethods().getUserProfile();
       if (currentUserData == null) {
         throw Exception('Failed to get user profile');
       }
 
-      // Create User object
-      final userModel = UserModel.User(
-        uid: currentUser.uid,
-        username: currentUserData['username'] ?? '',
-        email: currentUserData['email'] ?? '',
-        photoUrl: currentUserData['photoUrls']?.isNotEmpty == true
-            ? currentUserData['photoUrls'][0]
-            : '',
-        bio: currentUserData['bio'],
-        photoUrls: List<String>.from(currentUserData['photoUrls'] ?? []),
-        interests: List<String>.from(currentUserData['interests'] ?? []),
-        orientation: List<String>.from(currentUserData['orientation'] ?? []),
-        age: currentUserData['age'],
-        gender: currentUserData['gender'],
-        location: currentUserData['location'],
-      );
+      final userModel = UserModel.User.fromMap(currentUserData);
 
-      // Create XFile from the image path
+      // XFile works for both a file path (mobile) and a blob URL (web), and
+      // StoryService uploads it once.
       final storyImageFile = XFile(widget.imagePath);
 
       await StoryService.createStory(
         imageFile: storyImageFile,
         currentUser: userModel,
         caption: _textController.text,
-        locationName: _locationName ?? 'Unknown Location',
-        latitude: _currentPosition?.latitude,
-        longitude: _currentPosition?.longitude,
+        locationName: _isLocationEnabled ? (_locationName ?? '') : '',
+        latitude: _isLocationEnabled ? _currentPosition?.latitude : null,
+        longitude: _isLocationEnabled ? _currentPosition?.longitude : null,
       );
 
+      if (!mounted) return;
       Navigator.pop(context); // Close loading dialog
       Navigator.pop(context); // Go back to profile
 
@@ -308,11 +283,12 @@ class _StoryEditPageState extends State<StoryEditPage> {
         ),
       );
     } catch (e) {
-      Navigator.pop(context); // Close loading dialog
       print('Error uploading story: $e');
+      if (!mounted) return;
+      Navigator.pop(context); // Close loading dialog
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to upload story: $e'),
+        const SnackBar(
+          content: Text('Failed to upload story. Please try again.'),
           backgroundColor: Colors.red,
         ),
       );

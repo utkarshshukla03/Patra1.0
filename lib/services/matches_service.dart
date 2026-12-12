@@ -1,191 +1,100 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/match.dart';
-import '../models/like_request.dart';
-import 'match_notification_service.dart';
+import '../utils/stream_utils.dart';
+import '../utils/firestore_logger.dart';
 
 class MatchesService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   static final FirebaseAuth _auth = FirebaseAuth.instance;
 
-  // Create a match when a user accepts a like request
-  static Future<bool> createMatch(LikeRequest request) async {
-    try {
-      final currentUser = _auth.currentUser;
-      if (currentUser == null) {
-        print('❌ No current user found');
-        return false;
-      }
+  static CollectionReference<Map<String, dynamic>> get _matches =>
+      _firestore.collection('matches');
 
-      print(
-          '🔄 Creating match between ${request.fromUserId} and ${currentUser.uid}');
-
-      // Get current user data
-      final currentUserDoc =
-          await _firestore.collection('users').doc(currentUser.uid).get();
-
-      if (!currentUserDoc.exists) {
-        print('❌ Current user document not found');
-        return false;
-      }
-
-      final currentUserData = currentUserDoc.data()!;
-      final currentUserInfo = {
-        'name': currentUserData['username'] ?? 'Unknown User',
-        'age': currentUserData['age'] ??
-            _calculateAge(currentUserData['dateOfBirth']),
-        'photo': currentUserData['photoUrl'] ??
-            (currentUserData['photoUrls'] as List?)?.first ??
-            'https://via.placeholder.com/400x600?text=No+Image',
-        'bio': currentUserData['bio'] ?? 'No bio available',
-        'email': currentUserData['email'] ?? '',
-        'interests': currentUserData['interests'] ?? [],
-        'location': currentUserData['location'] ?? 'Unknown location',
-      };
-
-      // Get user info from LikeRequest
-      final requesterUserInfo = {
-        'name': request.fromUserName,
-        'age': request.fromUserAge,
-        'photo': request.fromUserPhoto,
-        'bio': request.fromUserBio,
-        'email': request.fullUserData?['email'] ?? '',
-        'interests': request.fullUserData?['interests'] ?? [],
-        'location': request.fullUserData?['location'] ?? 'Unknown location',
-      };
-
-      // Create match document
-      final matchData = {
-        'user1Id': request.fromUserId, // Person who sent the like
-        'user2Id': currentUser.uid, // Person who accepted
-        'matchedAt': FieldValue.serverTimestamp(),
-        'user1Data': requesterUserInfo,
-        'user2Data': currentUserInfo,
-        'isActive': true,
-        'lastMessage': null,
-        'lastMessageAt': null,
-      };
-
-      // Use batch to ensure atomicity
-      final batch = _firestore.batch();
-
-      // Create the match
-      final matchRef = _firestore.collection('matches').doc();
-      batch.set(matchRef, matchData);
-
-      // Remove the like request
-      final requestQuery = await _firestore
-          .collection('like_requests')
-          .where('fromUserId', isEqualTo: request.fromUserId)
-          .where('toUserId', isEqualTo: currentUser.uid)
-          .get();
-
-      for (final doc in requestQuery.docs) {
-        batch.delete(doc.reference);
-      }
-
-      await batch.commit();
-
-      print('✅ Match created successfully with ID: ${matchRef.id}');
-
-      // Send match notifications to both users
-      await MatchNotificationService.sendMatchNotification(
-        matchRef.id,
-        request.fromUserId,
-        currentUser.uid,
-        requesterUserInfo,
-        currentUserInfo,
-      );
-
-      return true;
-    } catch (e) {
-      print('❌ Error creating match: $e');
-      return false;
-    }
-  }
-
-  // Get matches for current user
+  /// Live list of the current user's active matches, newest activity first.
+  ///
+  /// Listens to both sides of the match (user1Id and user2Id) so a new match
+  /// shows up immediately for both people. Legacy duplicate matches for the
+  /// same pair are collapsed into one.
   static Stream<List<Match>> getUserMatches() {
     final currentUser = _auth.currentUser;
-    if (currentUser == null) {
-      return Stream.value([]);
+    if (currentUser == null) return Stream.value([]);
+    final me = currentUser.uid;
+
+    List<Match> asUser1 = [];
+    List<Match> asUser2 = [];
+
+    List<Match> parse(QuerySnapshot<Map<String, dynamic>> snapshot) => snapshot
+        .docs
+        .map((doc) => Match.fromFirestore(doc))
+        .where((match) => match.isActive)
+        .toList();
+
+    List<Match> combined() {
+      final byOtherUser = <String, Match>{};
+      for (final match in [...asUser1, ...asUser2]) {
+        final otherId = match.getOtherUserId(me);
+        final existing = byOtherUser[otherId];
+        if (existing == null || _activity(match).isAfter(_activity(existing))) {
+          byOtherUser[otherId] = match;
+        }
+      }
+      final all = byOtherUser.values.toList()
+        ..sort((a, b) => _activity(b).compareTo(_activity(a)));
+      return all;
     }
 
-    return _firestore
-        .collection('matches')
-        .where('isActive', isEqualTo: true)
-        .where('user1Id', isEqualTo: currentUser.uid)
-        .snapshots()
-        .asyncMap((snapshot1) async {
-      final matches1 =
-          snapshot1.docs.map((doc) => Match.fromFirestore(doc)).toList();
-
-      // Also get matches where current user is user2
-      final snapshot2 = await _firestore
-          .collection('matches')
-          .where('isActive', isEqualTo: true)
-          .where('user2Id', isEqualTo: currentUser.uid)
-          .get();
-
-      final matches2 =
-          snapshot2.docs.map((doc) => Match.fromFirestore(doc)).toList();
-
-      final allMatches = [...matches1, ...matches2];
-
-      // Sort by last message time or match time
-      allMatches.sort((a, b) {
-        final aTime = a.lastMessageAt ?? a.matchedAt;
-        final bTime = b.lastMessageAt ?? b.matchedAt;
-        return bTime.compareTo(aTime);
-      });
-
-      return allMatches;
-    });
+    return mergeStreams<QuerySnapshot<Map<String, dynamic>>, List<Match>>(
+      [
+        _matches.where('user1Id', isEqualTo: me).loggedSnapshots(),
+        _matches.where('user2Id', isEqualTo: me).loggedSnapshots(),
+      ],
+      (index, snapshot) {
+        if (index == 0) {
+          asUser1 = parse(snapshot);
+        } else {
+          asUser2 = parse(snapshot);
+        }
+        return combined();
+      },
+    );
   }
 
-  // Update last message in match
-  static Future<void> updateLastMessage(String matchId, String message) async {
-    try {
-      await _firestore.collection('matches').doc(matchId).update({
-        'lastMessage': message,
-        'lastMessageAt': FieldValue.serverTimestamp(),
-      });
-    } catch (e) {
-      print('❌ Error updating last message: $e');
-    }
+  static DateTime _activity(Match match) =>
+      match.lastMessageAt ?? match.matchedAt;
+
+  /// Ids of everyone the current user has ever matched with (including
+  /// unmatched), used to keep them out of the discovery feed.
+  static Future<Set<String>> getMatchedUserIds() async {
+    final currentUser = _auth.currentUser;
+    if (currentUser == null) return {};
+    final me = currentUser.uid;
+
+    final results = await Future.wait([
+      _matches.where('user1Id', isEqualTo: me).loggedGet(),
+      _matches.where('user2Id', isEqualTo: me).loggedGet(),
+    ]);
+    return {
+      for (final snapshot in results)
+        for (final doc in snapshot.docs)
+          Match.fromFirestore(doc).getOtherUserId(me),
+    };
   }
 
-  // Delete/deactivate a match
-  static Future<bool> deleteMatch(String matchId) async {
+  /// Unmatch: the conversation is frozen and disappears for both people.
+  static Future<bool> unmatch(String matchId) async {
     try {
-      await _firestore.collection('matches').doc(matchId).update({
+      final currentUser = _auth.currentUser;
+      if (currentUser == null) return false;
+      await _matches.doc(matchId).loggedUpdate({
         'isActive': false,
+        'unmatchedBy': currentUser.uid,
+        'unmatchedAt': FieldValue.serverTimestamp(),
       });
       return true;
     } catch (e) {
-      print('❌ Error deleting match: $e');
+      print('❌ Error unmatching: $e');
       return false;
     }
-  }
-
-  static int? _calculateAge(dynamic dateOfBirth) {
-    if (dateOfBirth == null) return null;
-
-    DateTime? dob;
-    if (dateOfBirth is Timestamp) {
-      dob = dateOfBirth.toDate();
-    } else if (dateOfBirth is String) {
-      dob = DateTime.tryParse(dateOfBirth);
-    }
-
-    if (dob == null) return null;
-
-    final now = DateTime.now();
-    int age = now.year - dob.year;
-    if (now.month < dob.month ||
-        (now.month == dob.month && now.day < dob.day)) {
-      age--;
-    }
-    return age;
   }
 }

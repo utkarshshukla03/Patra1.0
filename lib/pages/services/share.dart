@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../../utils/profile_utils.dart';
+import '../../widgets/user_avatar.dart';
 import 'package:flutter/services.dart';
 // import 'package:pretty_qr_code/pretty_qr_code.dart';  // Temporarily disabled for web
 // import 'package:qr_code_scanner/qr_code_scanner.dart'; // Not web compatible
@@ -6,6 +8,7 @@ import 'package:qr_flutter/qr_flutter.dart'; // Web-compatible QR generator
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import '../../services/qr_share_service.dart';
+import '../../utils/firestore_logger.dart';
 // import '../../widgets/qr_scanner_page.dart';            // Temporarily disabled for web
 
 class ShareProfile extends StatefulWidget {
@@ -75,32 +78,31 @@ class _ShareProfileState extends State<ShareProfile>
       final userDoc = await FirebaseFirestore.instance
           .collection('users')
           .doc(currentUser.uid)
-          .get();
+          .loggedGet();
 
+      if (!mounted) return;
       if (userDoc.exists) {
         final data = userDoc.data()!;
 
         setState(() {
           _userData = {
             'uid': currentUser.uid,
-            'name': data['username'] ?? 'Unknown User',
-            'photo': data['photoUrl'] ??
-                (data['photoUrls'] as List?)?.first ??
-                'https://via.placeholder.com/400x600?text=No+Image',
-            'age': data['age'] ?? 22,
-            'bio': data['bio'] ?? 'No bio available',
+            ...ProfileUtils.publicSnapshot(data),
           };
 
           // Generate QR code data with user ID
-          _userQRData = 'patra_user:${currentUser.uid}';
+          _userQRData = '${QRShareService.qrPrefix}${currentUser.uid}';
           _isLoading = false;
         });
 
         // Start QR animation
         _qrAnimationController.forward();
+      } else {
+        setState(() => _isLoading = false);
       }
     } catch (e) {
       print('Error loading user data: $e');
+      if (!mounted) return;
       setState(() {
         _isLoading = false;
       });
@@ -108,10 +110,10 @@ class _ShareProfileState extends State<ShareProfile>
   }
 
   void _openQRScanner() {
-    // TODO: Implement web-compatible QR scanner
+    // Scanning needs a camera-based scanner package (not added yet).
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
-        content: Text('QR Scanner not available in web version'),
+        content: Text('Scanning is coming soon. For now, share your code!'),
         backgroundColor: Colors.orange,
       ),
     );
@@ -127,12 +129,12 @@ class _ShareProfileState extends State<ShareProfile>
   Future<void> _handleQRScanResult(String qrData) async {
     try {
       // Parse QR data (expecting format: "patra_user:uid")
-      if (!qrData.startsWith('patra_user:')) {
+      if (!qrData.startsWith(QRShareService.qrPrefix)) {
         _showErrorDialog('Invalid QR code. Please scan a Patra user QR code.');
         return;
       }
 
-      final scannedUserId = qrData.replaceFirst('patra_user:', '');
+      final scannedUserId = qrData.replaceFirst(QRShareService.qrPrefix, '');
       final currentUser = FirebaseAuth.instance.currentUser;
 
       if (currentUser == null) {
@@ -363,7 +365,7 @@ class _ShareProfileState extends State<ShareProfile>
                         size: 276,
                         backgroundColor: Colors.white,
                         foregroundColor: Colors.grey.shade800,
-                        errorCorrectionLevel: QrErrorCorrectLevel.M,
+                        errorCorrectionLevel: QrErrorCorrectLevel.H, // centre photo covers part of it
                       ),
                     ),
                   ),
@@ -389,7 +391,7 @@ class _ShareProfileState extends State<ShareProfile>
                     ),
                     child: ClipOval(
                       child: Image.network(
-                        _userData!['photo'],
+                        _userData!['photo'] ?? '',
                         fit: BoxFit.cover,
                         errorBuilder: (context, error, stackTrace) {
                           return Container(
@@ -423,11 +425,7 @@ class _ShareProfileState extends State<ShareProfile>
       ),
       child: Row(
         children: [
-          CircleAvatar(
-            radius: 30,
-            backgroundImage: NetworkImage(_userData!['photo']),
-            backgroundColor: Colors.pink.shade100,
-          ),
+          UserAvatar(photoUrl: _userData!['photo'] ?? '', radius: 30),
           const SizedBox(width: 16),
           Expanded(
             child: Column(
@@ -441,6 +439,7 @@ class _ShareProfileState extends State<ShareProfile>
                     color: Colors.black,
                   ),
                 ),
+                if (_userData!['age'] != null)
                 Text(
                   'Age ${_userData!['age']}',
                   style: TextStyle(
@@ -450,7 +449,7 @@ class _ShareProfileState extends State<ShareProfile>
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  _userData!['bio'],
+                  _userData!['bio'] ?? '',
                   style: TextStyle(
                     fontSize: 12,
                     color: Colors.grey.shade500,

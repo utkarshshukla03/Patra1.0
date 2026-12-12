@@ -34,8 +34,11 @@ class User {
   });
 
   static User fromSnap(DocumentSnapshot snap) {
-    var snapshot = snap.data() as Map<String, dynamic>;
+    return fromMap(snap.data() as Map<String, dynamic>, id: snap.id);
+  }
 
+  /// Builds a user from a Firestore map, tolerating missing or legacy fields.
+  static User fromMap(Map<String, dynamic> snapshot, {String? id}) {
     // Helper function to safely convert to List<String>
     List<String>? safeStringList(dynamic value) {
       if (value == null) return null;
@@ -51,27 +54,24 @@ class User {
       return null;
     }
 
+    DateTime? toDate(dynamic value) => value is Timestamp ? value.toDate() : null;
+
+    final age = snapshot['age'];
     return User(
       email: snapshot['email'] ?? '',
-      uid: snapshot['uid'] ?? '',
+      uid: snapshot['uid'] ?? id ?? '',
       photoUrl: snapshot['photoUrl'] ?? '',
       username: snapshot['username'] ?? '',
       bio: snapshot['bio'],
-      age: snapshot['age'],
+      age: age is num ? age.toInt() : (age is String ? int.tryParse(age) : null),
       gender: snapshot['gender'],
       orientation: safeStringList(snapshot['orientation']),
       interests: safeStringList(snapshot['interests']),
       location: snapshot['location'],
       photoUrls: safeStringList(snapshot['photoUrls']),
-      dateOfBirth: snapshot['dateOfBirth'] != null
-          ? (snapshot['dateOfBirth'] as Timestamp).toDate()
-          : null,
-      createdAt: snapshot['createdAt'] != null
-          ? (snapshot['createdAt'] as Timestamp).toDate()
-          : null,
-      updatedAt: snapshot['updatedAt'] != null
-          ? (snapshot['updatedAt'] as Timestamp).toDate()
-          : null,
+      dateOfBirth: toDate(snapshot['dateOfBirth']),
+      createdAt: toDate(snapshot['createdAt']),
+      updatedAt: toDate(snapshot['updatedAt']),
     );
   }
 
@@ -113,5 +113,11 @@ class User {
       return photoUrls!.first;
     }
     return photoUrl;
+  }
+
+  /// Age label for display; empty when unknown instead of a fake "0".
+  String get ageLabel {
+    final value = calculatedAge;
+    return value > 0 ? '$value' : '';
   }
 }

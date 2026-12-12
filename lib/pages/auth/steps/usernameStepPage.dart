@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'signup_widgets.dart';
 import 'dart:math';
 
 class UsernameStepPage extends StatefulWidget {
-  final Function(String) onNext;
+  /// Returns an error message (e.g. username taken) or null to continue.
+  final Future<String?> Function(String) onNext;
   final VoidCallback onBack;
   final bool showBackButton;
 
@@ -99,7 +101,9 @@ class _UsernameStepPageState extends State<UsernameStepPage>
     });
   }
 
-  void _validateAndProceed() {
+  bool _isChecking = false;
+
+  Future<void> _validateAndProceed() async {
     String username = _usernameController.text.trim();
 
     if (username.isEmpty) {
@@ -118,269 +122,162 @@ class _UsernameStepPageState extends State<UsernameStepPage>
     }
 
     // Check for inappropriate characters
-    if (!RegExp(r'^[a-zA-Z0-9_\s]+$').hasMatch(username)) {
+    if (!RegExp(r'^[a-zA-Z0-9_]+$').hasMatch(username)) {
       _showError("Username can only contain letters, numbers, and underscores");
       return;
     }
 
-    widget.onNext(username);
+    if (_isChecking) return;
+    setState(() => _isChecking = true);
+    final error = await widget.onNext(username);
+    if (!mounted) return;
+    setState(() => _isChecking = false);
+    if (error != null) _showError(error);
   }
 
   @override
   Widget build(BuildContext context) {
     return FadeTransition(
       opacity: _fadeAnimation,
-      child: SingleChildScrollView(
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 25.0),
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              minHeight: MediaQuery.of(context).size.height -
-                  MediaQuery.of(context).padding.top,
+      child: SignupStepBody(
+        actions: SignupActions(
+          primary: SignupPrimaryButton(
+            label: 'Continue',
+            isLoading: _isChecking,
+            onPressed: _validateAndProceed,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (widget.showBackButton)
+              SignupBackButton(onPressed: widget.onBack)
+            else
+              const SizedBox(height: 24),
+            const SizedBox(height: 16),
+            SignupHeading(
+              title: _randomPrompt,
+              subtitle:
+                  'This is the name people see on your profile. Letters, numbers and underscores only.',
             ),
-            child: IntrinsicHeight(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(height: 40),
+            const SizedBox(height: 32),
 
-                  // Back button (if needed)
-                  if (widget.showBackButton)
-                    GestureDetector(
-                      onTap: widget.onBack,
-                      child: Container(
-                        padding: EdgeInsets.all(10),
-                        child: Icon(
-                          Icons.arrow_back_ios,
-                          color: Colors.grey[600],
-                          size: 24,
-                        ),
-                      ),
-                    ),
-
-                  SizedBox(height: widget.showBackButton ? 20 : 60),
-
-                  // App name/branding
-                  Center(
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 80,
-                          height: 80,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [Colors.pink, Colors.pink.shade300],
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                            ),
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.pink.withOpacity(0.3),
-                                spreadRadius: 2,
-                                blurRadius: 15,
-                                offset: Offset(0, 5),
-                              ),
-                            ],
-                          ),
-                          child: Icon(
-                            Icons.person_add,
-                            size: 40,
-                            color: Colors.white,
-                          ),
-                        ),
-                        SizedBox(height: 15),
-                        Text(
-                          'PremPatra',
-                          style: TextStyle(
-                            fontFamily: 'StyleScript',
-                            fontSize: 28,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.grey[800],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  SizedBox(height: 60),
-
-                  // Psychological prompt heading
-                  Text(
-                    _randomPrompt,
-                    style: TextStyle(
-                      fontSize: 32,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.grey[800],
-                      height: 1.3,
-                    ),
-                  ),
-
-                  SizedBox(height: 40),
-
-                  // Username input field with animation
-                  AnimatedBuilder(
-                    animation: _shakeAnimation,
-                    builder: (context, child) {
-                      return Transform.translate(
-                        offset: Offset(_shakeAnimation.value, 0),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Container(
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(20),
-                                border: _hasError
-                                    ? Border.all(color: Colors.red, width: 2)
-                                    : Border.all(
-                                        color: Colors.grey.withOpacity(0.3),
-                                        width: 1),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: _hasError
-                                        ? Colors.red.withOpacity(0.2)
-                                        : Colors.grey.withOpacity(0.1),
-                                    spreadRadius: 1,
-                                    blurRadius: 10,
-                                    offset: Offset(0, 3),
-                                  ),
-                                ],
-                              ),
-                              child: TextField(
-                                controller: _usernameController,
-                                style: TextStyle(
-                                  fontSize: 18,
-                                  color: Colors.grey[800],
-                                  fontWeight: FontWeight.w500,
-                                ),
-                                decoration: InputDecoration(
-                                  border: InputBorder.none,
-                                  hintText: 'Enter your username',
-                                  hintStyle: TextStyle(
-                                    color: Colors.grey[500],
-                                    fontSize: 18,
-                                  ),
-                                  prefixIcon: Icon(
-                                    Icons.person_outline,
-                                    color: _hasError
-                                        ? Colors.red
-                                        : Colors.grey[600],
-                                    size: 24,
-                                  ),
-                                  contentPadding: EdgeInsets.symmetric(
-                                    horizontal: 20,
-                                    vertical: 20,
-                                  ),
-                                ),
-                                onChanged: (value) {
-                                  if (_hasError) {
-                                    setState(() {
-                                      _hasError = false;
-                                      _errorText = '';
-                                    });
-                                  }
-                                },
-                                onSubmitted: (value) => _validateAndProceed(),
-                              ),
-                            ),
-
-                            // Error message
-                            if (_hasError && _errorText.isNotEmpty)
-                              Padding(
-                                padding:
-                                    const EdgeInsets.only(left: 20, top: 8),
-                                child: Text(
-                                  _errorText,
-                                  style: TextStyle(
-                                    color: Colors.red,
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
-
-                  SizedBox(height: 30),
-
-                  // Helpful tip
-                  Container(
-                    padding: EdgeInsets.all(20),
-                    decoration: BoxDecoration(
-                      color: Colors.pink.withOpacity(0.05),
-                      borderRadius: BorderRadius.circular(15),
-                      border: Border.all(color: Colors.pink.withOpacity(0.2)),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.lightbulb_outline,
-                          color: Colors.pink,
-                          size: 24,
-                        ),
-                        SizedBox(width: 15),
-                        Expanded(
-                          child: Text(
-                            'Choose something that represents you authentically. This is how your matches will know you.',
-                            style: TextStyle(
-                              color: Colors.pink[700],
-                              fontSize: 14,
-                              height: 1.4,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-
-                  Spacer(),
-
-                  // Continue button
-                  Container(
-                    width: double.infinity,
-                    margin: EdgeInsets.only(bottom: 30),
-                    child: GestureDetector(
-                      onTap: _validateAndProceed,
-                      child: Container(
-                        padding: EdgeInsets.symmetric(vertical: 18),
+            // Username input field with animation
+            AnimatedBuilder(
+              animation: _shakeAnimation,
+              builder: (context, child) {
+                return Transform.translate(
+                  offset: Offset(_shakeAnimation.value, 0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
                         decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [Colors.pink, Colors.pink.shade700],
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                          ),
+                          color: Colors.white,
                           borderRadius: BorderRadius.circular(20),
+                          border: _hasError
+                              ? Border.all(color: Colors.red, width: 2)
+                              : Border.all(
+                                  color: Colors.grey.withOpacity(0.3),
+                                  width: 1),
                           boxShadow: [
                             BoxShadow(
-                              color: Colors.pink.withOpacity(0.3),
-                              spreadRadius: 2,
+                              color: _hasError
+                                  ? Colors.red.withOpacity(0.2)
+                                  : Colors.grey.withOpacity(0.1),
+                              spreadRadius: 1,
                               blurRadius: 10,
-                              offset: Offset(0, 3),
+                              offset: const Offset(0, 3),
                             ),
                           ],
                         ),
-                        child: Center(
-                          child: Text(
-                            'Continue',
-                            style: TextStyle(
-                              color: Colors.white,
+                        child: TextField(
+                          controller: _usernameController,
+                          autocorrect: false,
+                          maxLength: 20,
+                          style: TextStyle(
+                            fontSize: 18,
+                            color: Colors.grey[800],
+                            fontWeight: FontWeight.w500,
+                          ),
+                          decoration: InputDecoration(
+                            border: InputBorder.none,
+                            counterText: '',
+                            hintText: 'Enter your username',
+                            hintStyle: TextStyle(
+                              color: Colors.grey[500],
                               fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              letterSpacing: 1,
+                            ),
+                            prefixIcon: Icon(
+                              Icons.person_outline,
+                              color: _hasError ? Colors.red : Colors.grey[600],
+                              size: 24,
+                            ),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 20,
+                            ),
+                          ),
+                          onChanged: (value) {
+                            if (_hasError) {
+                              setState(() {
+                                _hasError = false;
+                                _errorText = '';
+                              });
+                            }
+                          },
+                          onSubmitted: (value) => _validateAndProceed(),
+                        ),
+                      ),
+
+                      // Error message
+                      if (_hasError && _errorText.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 20, top: 8),
+                          child: Text(
+                            _errorText,
+                            style: const TextStyle(
+                              color: Colors.red,
+                              fontSize: 14,
+                              fontWeight: FontWeight.w500,
                             ),
                           ),
                         ),
+                    ],
+                  ),
+                );
+              },
+            ),
+
+            const SizedBox(height: 24),
+
+            // Helpful tip
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                color: Colors.pink.withOpacity(0.05),
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(color: Colors.pink.withOpacity(0.2)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.lightbulb_outline,
+                      color: Colors.pink, size: 24),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'Choose something that represents you authentically. This is how your matches will know you.',
+                      style: TextStyle(
+                        color: Colors.pink[700],
+                        fontSize: 14,
+                        height: 1.4,
                       ),
                     ),
                   ),
                 ],
               ),
             ),
-          ),
+          ],
         ),
       ),
     );

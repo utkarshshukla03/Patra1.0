@@ -36,20 +36,9 @@ class _RequestsListState extends State<RequestsList> {
     }
   }
 
+  // The parent shows the result and removes the request once it succeeds.
   void _handleAccept(String requestId) {
     widget.onAccept(requestId);
-    setState(() {
-      _requests.removeWhere((request) => request.id == requestId);
-    });
-
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Match created! 💕'),
-        backgroundColor: Colors.green.shade400,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-      ),
-    );
   }
 
   void _handleDismiss(String requestId) {

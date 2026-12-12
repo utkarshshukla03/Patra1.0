@@ -1,8 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../resources/auth_method.dart';
-import '../../widgets/main_navigation_wrapper.dart';
-import 'loginPages/forgotPasswordPage.dart';
-import 'multiStepSignUpFlow.dart';
+import '../../utils/profile_utils.dart';
+import 'createAccountPage.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -74,7 +73,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
       // Make error messages more user-friendly
       if (errorMessage.contains("No user found with this email")) {
         _emailErrorText = "Email not found. Please check or sign up.";
-      } else if (errorMessage.contains("Please use your thapar.edu")) {
+      } else if (errorMessage.contains("Please use your @")) {
         _emailErrorText = "Use your @thapar.edu email address";
       } else if (errorMessage.contains("Please enter a valid email")) {
         _emailErrorText = "Enter a valid email address";
@@ -136,6 +135,8 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
   }
 
   void loginUser() async {
+    if (_isloading) return; // Ignore double taps while signing in
+
     // Clear any existing errors
     setState(() {
       _hasEmailError = false;
@@ -149,19 +150,17 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         email: _emailController.text.trim(),
         password: _passwordController.text);
 
+    if (!mounted) return;
     setState(() {
       _isloading = false;
     });
 
-    if (res == "Success") {
-      Navigator.of(context).pushReplacement(MaterialPageRoute(
-        builder: (context) => MainNavigationWrapper(),
-      ));
-    } else {
+    // On success AuthGate (the app root) switches screens by itself.
+    if (res != "Success") {
       // Handle specific error types with precise field animations
       if (res.contains("No user found with this email") ||
           res.contains("Please enter a valid email address") ||
-          res.contains("Please use your thapar.edu") ||
+          res.contains("Please use your @") ||
           res.contains("invalid-email") ||
           res.contains("User profile not found")) {
         // Email-specific errors
@@ -175,9 +174,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
         // This error means either email or password is wrong, but we can't tell which
         // Let's check if the email format is valid first
         String email = _emailController.text.trim();
-        if (email.isEmpty ||
-            !email.contains('@') ||
-            (!email.endsWith('@thapar.edu') && !email.endsWith('@thapr.edu'))) {
+        if (!ProfileUtils.isCollegeEmail(email)) {
           // Email format is wrong
           _shakeEmailField("Please enter a valid @thapar.edu email address");
         } else {
@@ -201,46 +198,56 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
     }
   }
 
+  // Firebase emails a secure reset link; the password is changed from that
+  // link, never inside the app.
   void forgotPassword() async {
-    if (_emailController.text.trim().isEmpty) {
+    final email = _emailController.text.trim();
+    if (email.isEmpty) {
       _shakeEmailField("Please enter your email address");
       return;
     }
-
-    if (!_emailController.text.trim().endsWith('@thapar.edu')) {
-      _shakeEmailField("Please use your @thapar.edu email address");
+    if (!ProfileUtils.isCollegeEmail(email)) {
+      _shakeEmailField(AuthMethods.collegeEmailError);
       return;
     }
 
-    try {
-      // Send reset email and navigate to verification page
-      await AuthMethods().resetPassword(email: _emailController.text.trim());
+    final result = await AuthMethods().resetPassword(email: email);
+    if (!mounted) return;
 
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) =>
-              ForgotPasswordPage(email: _emailController.text.trim()),
-        ),
-      );
-    } catch (e) {
-      _shakeEmailField("Error sending reset email. Please try again.");
+    if (result != "Success") {
+      _shakeEmailField(result);
+      return;
     }
+
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Check your email'),
+        content: Text(
+            'If an account exists for $email, we\'ve sent a link to reset your password. '
+            'Open it, choose a new password, then log in here.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('OK'),
+          ),
+        ],
+      ),
+    );
   }
 
   void navigateToSignUp() {
     Navigator.of(context).push(MaterialPageRoute(
-      builder: (context) => MultiStepSignUpFlow(),
+      builder: (context) => const CreateAccountPage(),
     ));
   }
 
   @override
   Widget build(BuildContext context) {
-    // You can add this to your login page for testing
-    AuthMethods().testFirebaseConnection().then((result) {
-      print(result);
-    });
-
+    // Scale the artwork and spacing with the screen so the form and the
+    // Sign In button stay visible on small phones.
+    final screenHeight = MediaQuery.of(context).size.height;
+    final imageHeight = (screenHeight * 0.3).clamp(120.0, 300.0);
     return Scaffold(
         backgroundColor: Colors.white,
         body: SafeArea(
@@ -250,7 +257,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
             children: [
               // Name
               SizedBox(
-                height: 80,
+                height: screenHeight < 700 ? 24 : 64,
               ),
               Text(
                 'Patra',
@@ -263,14 +270,14 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
 
               // image
               Container(
-                height: 300,
+                height: imageHeight,
                 child: Image.asset(
                   'assets/Talk.webp',
                   fit: BoxFit.contain,
                   errorBuilder: (context, error, stackTrace) {
                     print('Asset loading error: $error');
                     return Container(
-                      height: 250,
+                      height: imageHeight,
                       child: Column(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
@@ -328,7 +335,7 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                               keyboardType: TextInputType.emailAddress,
                               decoration: InputDecoration(
                                 border: InputBorder.none,
-                                hintText: 'Email or username',
+                                hintText: 'College email (@${ProfileUtils.collegeDomain})',
                                 hintStyle: TextStyle(color: Colors.grey[500]),
                                 prefixIcon: Icon(Icons.email_outlined,
                                     color: _hasEmailError
@@ -510,19 +517,19 @@ class _LoginPageState extends State<LoginPage> with TickerProviderStateMixin {
                 ),
               ),
 
-              SizedBox(height: 150),
+              SizedBox(height: screenHeight < 700 ? 24 : 48),
               // Not a member?SignUp
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text('Dont have an account?',
+                  Text('New to Patra?',
                       style: TextStyle(
                           // color: Colors.blue,
                           // fontWeight: FontWeight.bold,
                           fontSize: 15)),
                   GestureDetector(
                     onTap: navigateToSignUp,
-                    child: Text(' Sign Up',
+                    child: Text(' Create an account',
                         style: TextStyle(
                             color: Colors.blue,
                             fontWeight: FontWeight.bold,

@@ -130,13 +130,19 @@ class StoryLocation {
   final double longitude;
   final String locationName;
 
+  /// False when the poster didn't share a location; such stories are not
+  /// shown on the map.
+  final bool hasCoordinates;
+
   const StoryLocation({
     required this.latitude,
     required this.longitude,
     required this.locationName,
+    this.hasCoordinates = true,
   });
 
   Map<String, dynamic> toMap() {
+    if (!hasCoordinates) return {'locationName': locationName};
     return {
       'latitude': latitude,
       'longitude': longitude,
@@ -145,10 +151,17 @@ class StoryLocation {
   }
 
   factory StoryLocation.fromMap(Map<String, dynamic> map) {
+    final lat = map['latitude'];
+    final lng = map['longitude'];
+    final hasCoordinates = lat is num && lng is num;
+    String name = map['locationName'] ?? '';
+    // Older stories stored raw coordinates as the name; don't display them.
+    if (name.startsWith('Lat:')) name = 'Nearby';
     return StoryLocation(
-      latitude: (map['latitude'] ?? 30.3540).toDouble(),
-      longitude: (map['longitude'] ?? 76.3636).toDouble(),
-      locationName: map['locationName'] ?? 'Unknown Location',
+      latitude: hasCoordinates ? lat.toDouble() : 0,
+      longitude: hasCoordinates ? lng.toDouble() : 0,
+      locationName: name,
+      hasCoordinates: hasCoordinates,
     );
   }
 

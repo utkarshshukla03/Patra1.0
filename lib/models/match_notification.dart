@@ -25,13 +25,13 @@ class MatchNotification {
     final data = doc.data() as Map<String, dynamic>;
     return MatchNotification(
       id: doc.id,
-      matchId: data['matchId'],
-      fromUserId: data['fromUserId'],
-      toUserId: data['toUserId'],
-      createdAt: (data['createdAt'] as Timestamp).toDate(),
+      matchId: data['matchId'] ?? '',
+      fromUserId: data['fromUserId'] ?? '',
+      toUserId: data['toUserId'] ?? '',
+      createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
       isRead: data['isRead'] ?? false,
-      fromUserData: data['fromUserData'] ?? {},
-      toUserData: data['toUserData'] ?? {},
+      fromUserData: Map<String, dynamic>.from(data['fromUserData'] ?? {}),
+      toUserData: Map<String, dynamic>.from(data['toUserData'] ?? {}),
     );
   }
 

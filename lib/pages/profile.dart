@@ -1,7 +1,9 @@
+import 'dart:async';
+import 'dart:io' show File;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' as auth;
 import 'package:image_picker/image_picker.dart';
-import 'dart:io';
 import '../models/user.dart' as UserModel;
 import '../models/story.dart';
 import '../resources/auth_method.dart';
@@ -12,6 +14,7 @@ import '../pages/settings_page.dart';
 import '../pages/story_camera_page.dart';
 import '../pages/services/share.dart';
 import '../utils/text_utils.dart';
+import '../config/profile_options.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -41,43 +44,16 @@ class _ProfilePageState extends State<ProfilePage> {
   // Story-related variables
   List<Story> userStories = [];
 
-  final List<String> availableInterests = [
-    'Photography',
-    'Travel',
-    'Music',
-    'Movies',
-    'Sports',
-    'Reading',
-    'Gaming',
-    'Cooking',
-    'Dancing',
-    'Art',
-    'Fitness',
-    'Technology',
-    'Fashion',
-    'Food',
-    'Nature',
-    'Pets',
-    'Coffee',
-    'Books',
-    'Hiking',
-    'Swimming',
-  ];
+  // Same choices and limits as sign-up (lib/config/profile_options.dart).
+  List<String> get availableInterests => ProfileOptions.valuesWithSelected(
+      ProfileOptions.interests, selectedInterests);
+  List<String> get availableOrientations => ProfileOptions.valuesWithSelected(
+      ProfileOptions.lookingFor, selectedOrientations);
+  List<String> get genderOptions => ProfileOptions.valuesWithSelected(
+      ProfileOptions.genders, [if (selectedGender != null) selectedGender!]);
 
-  final List<String> availableOrientations = [
-    'Relationship',
-    'Friendship',
-    'Networking',
-    'Dating',
-    'Activity Partner',
-  ];
-
-  final List<String> genderOptions = [
-    'Male',
-    'Female',
-    'Non-binary',
-    'Other',
-  ];
+  String? _loadError;
+  StreamSubscription<List<Story>>? _storiesSubscription;
 
   @override
   void initState() {
@@ -88,6 +64,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
   @override
   void dispose() {
+    _storiesSubscription?.cancel();
     _bioController.dispose();
     _locationController.dispose();
     _ageController.dispose();
@@ -97,45 +74,43 @@ class _ProfilePageState extends State<ProfilePage> {
   Future<void> _loadUserData() async {
     try {
       final userProfile = await AuthMethods().getUserProfile();
-      if (mounted && userProfile != null) {
-        setState(() {
-          currentUser = UserModel.User(
-            uid: userProfile['uid'] ?? '',
-            username: userProfile['username'] ?? '',
-            email: userProfile['email'] ?? '',
-            photoUrl: userProfile['photoUrls']?.isNotEmpty == true
-                ? userProfile['photoUrls'][0]
-                : '',
-            bio: userProfile['bio'],
-            photoUrls: List<String>.from(userProfile['photoUrls'] ?? []),
-            interests: List<String>.from(userProfile['interests'] ?? []),
-            orientation: List<String>.from(userProfile['orientation'] ?? []),
-            age: userProfile['age'],
-            gender: userProfile['gender'],
-            location: userProfile['location'],
-          );
-          if (currentUser != null) {
-            _bioController.text = currentUser!.bio ?? '';
-            _locationController.text = currentUser!.location ?? '';
-            _ageController.text =
-                currentUser!.age != null ? currentUser!.age.toString() : '';
-            selectedInterests = List.from(currentUser!.interests ?? []);
-            selectedOrientations = List.from(currentUser!.orientation ?? []);
-            selectedGender = currentUser!.gender;
-
-            // Load existing photos
-            if (currentUser!.photoUrls != null) {
-              for (int i = 0;
-                  i < currentUser!.photoUrls!.length && i < 6;
-                  i++) {
-                imageData[i] = currentUser!.photoUrls![i];
-              }
-            }
-          }
-        });
+      if (!mounted) return;
+      if (userProfile == null) {
+        setState(() => _loadError = 'Could not load your profile.');
+        return;
       }
+      setState(() {
+        _loadError = null;
+        currentUser = UserModel.User.fromMap({
+          ...userProfile,
+          // Email lives in the private profile; use the signed-in account.
+          'email': auth.FirebaseAuth.instance.currentUser?.email ?? '',
+        });
+        _resetEditFields();
+      });
     } catch (e) {
       print('Error loading user data: $e');
+      if (mounted) {
+        setState(() => _loadError = 'Could not load your profile.');
+      }
+    }
+  }
+
+  /// Copies the saved profile into the edit fields (also used by Cancel).
+  void _resetEditFields() {
+    final user = currentUser;
+    if (user == null) return;
+    _bioController.text = user.bio ?? '';
+    _locationController.text = user.location ?? '';
+    _ageController.text = user.ageLabel;
+    selectedInterests = List.from(user.interests ?? []);
+    selectedOrientations = List.from(user.orientation ?? []);
+    selectedGender = user.gender;
+
+    imageData = List<dynamic>.filled(6, null);
+    final photos = user.photoUrls ?? [];
+    for (int i = 0; i < photos.length && i < 6; i++) {
+      imageData[i] = photos[i];
     }
   }
 
@@ -145,7 +120,9 @@ class _ProfilePageState extends State<ProfilePage> {
     try {
       final currentAuthUser = auth.FirebaseAuth.instance.currentUser;
       if (currentAuthUser != null) {
-        StoryService.getStoriesByUser(currentAuthUser.uid).listen((stories) {
+        _storiesSubscription?.cancel();
+        _storiesSubscription =
+            StoryService.getStoriesByUser(currentAuthUser.uid).listen((stories) {
           if (mounted) {
             setState(() {
               userStories = stories;
@@ -164,7 +141,24 @@ class _ProfilePageState extends State<ProfilePage> {
       backgroundColor: Colors.grey[50],
       body: SafeArea(
         child: currentUser == null
-            ? const Center(child: CircularProgressIndicator())
+            ? Center(
+                child: _loadError == null
+                    ? const CircularProgressIndicator()
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(_loadError!),
+                          const SizedBox(height: 12),
+                          TextButton(
+                            onPressed: () {
+                              setState(() => _loadError = null);
+                              _loadUserData();
+                            },
+                            child: const Text('Try again'),
+                          ),
+                        ],
+                      ),
+              )
             : Column(
                 children: [
                   _buildHeader(),
@@ -212,6 +206,8 @@ class _ProfilePageState extends State<ProfilePage> {
             TextButton(
               onPressed: () {
                 setState(() {
+                  // Discard unsaved edits.
+                  _resetEditFields();
                   isEditing = false;
                 });
               },
@@ -467,7 +463,7 @@ class _ProfilePageState extends State<ProfilePage> {
 
         // Interests Section
         _buildEditSection(
-          'My Interests',
+          'My Interests (${selectedInterests.length}/${ProfileOptions.maxInterests})',
           _buildInterestsSelector(),
         ),
         const SizedBox(height: 24),
@@ -497,9 +493,11 @@ class _ProfilePageState extends State<ProfilePage> {
           'Age',
           TextField(
             controller: _ageController,
-            keyboardType: TextInputType.number,
+            readOnly: true,
+            enabled: false,
             decoration: const InputDecoration(
-              hintText: 'Enter your age...',
+              hintText: 'Updated automatically from your birthday',
+              helperText: 'Updated automatically from your birthday',
               border: InputBorder.none,
             ),
           ),
@@ -779,7 +777,7 @@ class _ProfilePageState extends State<ProfilePage> {
       [const Color(0xFF6C5CE7), const Color(0xFF74B9FF)], // Primary gradient
       [const Color(0xFF00B894), const Color(0xFF81ECEC)], // Green gradient
       [const Color(0xFFE17055), const Color(0xFFFF7675)], // Orange gradient
-      [const Color(0xFD79A8), const Color(0xFFE84393)], // Pink gradient
+      [const Color(0xFFFD79A8), const Color(0xFFE84393)], // Pink gradient
       [const Color(0xFF00CEC9), const Color(0xFF55A3FF)], // Cyan gradient
     ];
 
@@ -1134,12 +1132,8 @@ class _ProfilePageState extends State<ProfilePage> {
                 ? ClipRRect(
                     borderRadius: BorderRadius.circular(8),
                     child: imageData[index] is XFile
-                        ? Image.file(
-                            File((imageData[index] as XFile).path),
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) {
-                              return const Icon(Icons.error, color: Colors.red);
-                            },
+                        ? _buildPickedImagePreview(
+                            imageData[index] as XFile,
                           )
                         : Image.network(
                             imageData[index] as String,
@@ -1160,6 +1154,15 @@ class _ProfilePageState extends State<ProfilePage> {
     );
   }
 
+  // XFile.path is a blob URL on web and a file path on mobile.
+  Widget _buildPickedImagePreview(XFile file) {
+    Widget error(BuildContext context, Object e, StackTrace? st) =>
+        const Icon(Icons.error, color: Colors.red);
+    return kIsWeb
+        ? Image.network(file.path, fit: BoxFit.cover, errorBuilder: error)
+        : Image.file(File(file.path), fit: BoxFit.cover, errorBuilder: error);
+  }
+
   Widget _buildInterestsSelector() {
     return Wrap(
       spacing: 8,
@@ -1168,13 +1171,19 @@ class _ProfilePageState extends State<ProfilePage> {
         final isSelected = selectedInterests.contains(interest);
         return GestureDetector(
           onTap: () {
-            setState(() {
-              if (isSelected) {
-                selectedInterests.remove(interest);
-              } else if (selectedInterests.length < 6) {
-                selectedInterests.add(interest);
-              }
-            });
+            final next =
+                ProfileOptions.toggleInterest(selectedInterests, interest);
+            if (next == null) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                      'You can pick up to ${ProfileOptions.maxInterests} interests.'),
+                  duration: const Duration(seconds: 2),
+                ),
+              );
+              return;
+            }
+            setState(() => selectedInterests = next);
           },
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -1208,11 +1217,8 @@ class _ProfilePageState extends State<ProfilePage> {
         return GestureDetector(
           onTap: () {
             setState(() {
-              if (isSelected) {
-                selectedOrientations.remove(orientation);
-              } else if (selectedOrientations.length < 3) {
-                selectedOrientations.add(orientation);
-              }
+              selectedOrientations = ProfileOptions.toggleLookingFor(
+                  selectedOrientations, orientation);
             });
           },
           child: Container(
@@ -1280,9 +1286,8 @@ class _ProfilePageState extends State<ProfilePage> {
         MaterialPageRoute(
           builder: (context) => StoryViewerPage(
             story: userStories.first,
-            onStoryDeleted: () {
-              _loadUserStories();
-            },
+            // The stories stream updates by itself after a delete.
+            onStoryDeleted: () {},
           ),
         ),
       );
@@ -1292,13 +1297,34 @@ class _ProfilePageState extends State<ProfilePage> {
   // Image management methods
   Future<void> _pickImage(int index) async {
     final picker = ImagePicker();
-    final pickedFile = await picker.pickImage(source: ImageSource.gallery);
+    final pickedFile = await picker.pickImage(
+      source: ImageSource.gallery,
+      maxWidth: 1600,
+      imageQuality: 85,
+    );
 
-    if (pickedFile != null) {
+    if (pickedFile != null && mounted) {
       setState(() {
         imageData[index] = pickedFile;
       });
     }
+  }
+
+  /// Uploads newly picked photos and keeps existing URLs, preserving order.
+  Future<List<String>> _resolvePhotoUrls() async {
+    final cloudinary = CloudinaryService();
+    final urls = await Future.wait(imageData.map((item) async {
+      if (item is XFile) return cloudinary.uploadImageFromXFile(item);
+      if (item is String) return item;
+      return null;
+    }));
+    final newPhotoCount = imageData.whereType<XFile>().length;
+    final uploaded = urls.whereType<String>().toList();
+    final expected = imageData.where((item) => item != null).length;
+    if (newPhotoCount > 0 && uploaded.length < expected) {
+      throw Exception('Some photos failed to upload');
+    }
+    return uploaded;
   }
 
   Future<void> _uploadAllImages() async {
@@ -1307,32 +1333,17 @@ class _ProfilePageState extends State<ProfilePage> {
     });
 
     try {
-      List<String> uploadedUrls = [];
-
-      for (int i = 0; i < imageData.length; i++) {
-        if (imageData[i] != null) {
-          if (imageData[i] is XFile) {
-            // Upload new image using File instead of XFile
-            File imageFile = File((imageData[i] as XFile).path);
-            String? url = await CloudinaryService().uploadImage(imageFile);
-            if (url != null) {
-              uploadedUrls.add(url);
-            }
-          } else if (imageData[i] is String) {
-            // Keep existing URL
-            uploadedUrls.add(imageData[i] as String);
-          }
-        }
-      }
+      final uploadedUrls = await _resolvePhotoUrls();
 
       // Update user profile with new photo URLs
       String result = await AuthMethods().updateUserProfile(
         photoUrls: uploadedUrls,
       );
+      if (!mounted) return;
 
       if (result == "Success") {
         await _loadUserData();
-
+        if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Photos updated successfully!'),
@@ -1343,90 +1354,71 @@ class _ProfilePageState extends State<ProfilePage> {
         throw Exception(result);
       }
     } catch (e) {
+      print('Failed to update photos: $e');
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to update photos: $e'),
+        const SnackBar(
+          content: Text('Failed to update photos. Please try again.'),
           backgroundColor: Colors.red,
         ),
       );
     } finally {
-      setState(() {
-        _isUploading = false;
-      });
+      if (mounted) {
+        setState(() {
+          _isUploading = false;
+        });
+      }
     }
   }
 
   Future<void> _updateProfile() async {
+    // Show loading indicator
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(
+        child: CircularProgressIndicator(),
+      ),
+    );
+
+    String? errorMessage;
     try {
-      // Show loading indicator
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => const Center(
-          child: CircularProgressIndicator(),
-        ),
-      );
+      final finalPhotoUrls = await _resolvePhotoUrls();
 
-      // Upload any new images first
-      List<String> finalPhotoUrls = [];
-      for (int i = 0; i < imageData.length; i++) {
-        if (imageData[i] != null) {
-          if (imageData[i] is XFile) {
-            // Upload new image
-            File imageFile = File((imageData[i] as XFile).path);
-            String? url = await CloudinaryService().uploadImage(imageFile);
-            if (url != null) {
-              finalPhotoUrls.add(url);
-            }
-          } else if (imageData[i] is String) {
-            // Keep existing URL
-            finalPhotoUrls.add(imageData[i] as String);
-          }
-        }
-      }
-
-      // Update user profile in database
-      String result = await AuthMethods().updateUserProfile(
+      final result = await AuthMethods().updateUserProfile(
         bio: _bioController.text.trim(),
         location: _locationController.text.trim(),
         gender: selectedGender,
         interests: selectedInterests,
         orientation: selectedOrientations,
-        photoUrls: finalPhotoUrls.isNotEmpty ? finalPhotoUrls : null,
+        photoUrls: finalPhotoUrls,
       );
-
-      // Close loading dialog
-      Navigator.pop(context);
-
-      if (result == "Success") {
-        // Reload user data to reflect changes
-        await _loadUserData();
-
-        setState(() {
-          isEditing = false;
-        });
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Profile updated successfully!'),
-            backgroundColor: Colors.green,
-          ),
-        );
-      } else {
-        throw Exception(result);
-      }
+      if (result != "Success") errorMessage = result;
     } catch (e) {
-      // Close loading dialog if still open
-      if (Navigator.canPop(context)) {
-        Navigator.pop(context);
-      }
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Failed to update profile: $e'),
-          backgroundColor: Colors.red,
-        ),
-      );
+      print('Failed to update profile: $e');
+      errorMessage = 'Failed to update profile. Please try again.';
     }
+
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop(); // Close loading dialog
+
+    if (errorMessage != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(errorMessage), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    await _loadUserData();
+    if (!mounted) return;
+    setState(() {
+      isEditing = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Profile updated successfully!'),
+        backgroundColor: Colors.green,
+      ),
+    );
   }
 }

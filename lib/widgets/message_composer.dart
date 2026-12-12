@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../models/chat_message.dart';
+import '../services/chat_service.dart';
 
 class MessageComposer extends StatefulWidget {
   final Function(String content, MessageType type) onSendMessage;
@@ -19,55 +20,34 @@ class MessageComposer extends StatefulWidget {
 
 class _MessageComposerState extends State<MessageComposer> {
   late TextEditingController _textController;
-  bool _isRecording = false;
   bool _hasText = false;
+  String _lastText = '';
 
   @override
   void initState() {
     super.initState();
     _textController = widget.controller ?? TextEditingController();
-    _textController.addListener(() {
-      setState(() {
-        _hasText = _textController.text.trim().isNotEmpty;
-      });
-      // Call the text changed callback if provided
-      widget.onTextChanged?.call(_textController.text);
-    });
+    _textController.addListener(_onControllerChanged);
+  }
+
+  void _onControllerChanged() {
+    final text = _textController.text;
+    // The controller also notifies on cursor/selection moves; ignore those.
+    if (text == _lastText) return;
+    _lastText = text;
+
+    final hasText = text.trim().isNotEmpty;
+    if (hasText != _hasText) {
+      setState(() => _hasText = hasText);
+    }
+    widget.onTextChanged?.call(text);
   }
 
   void _sendTextMessage() {
-    if (_textController.text.trim().isNotEmpty) {
-      final message = _textController.text.trim();
-      _textController.clear(); // Clear before sending for better UX
-      widget.onSendMessage(message, MessageType.text);
-    }
-  }
-
-  void _sendImageMessage() {
-    // Mock image sharing
-    widget.onSendMessage('Shared an image', MessageType.image);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Image sharing feature coming soon!')),
-    );
-  }
-
-  void _toggleVoiceRecording() {
-    setState(() {
-      _isRecording = !_isRecording;
-    });
-
-    if (_isRecording) {
-      // Mock start recording
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('🎤 Recording... (mock)')),
-      );
-    } else {
-      // Mock send voice message
-      widget.onSendMessage('Voice message (0:32)', MessageType.voice);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Voice message sent! (mock)')),
-      );
-    }
+    final message = _textController.text.trim();
+    if (message.isEmpty) return;
+    _textController.clear(); // Clear before sending for better UX
+    widget.onSendMessage(message, MessageType.text);
   }
 
   @override
@@ -84,25 +64,6 @@ class _MessageComposerState extends State<MessageComposer> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            // Image button
-            GestureDetector(
-              onTap: _sendImageMessage,
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.grey.shade100,
-                  borderRadius: BorderRadius.circular(24),
-                ),
-                child: Icon(
-                  Icons.image_outlined,
-                  color: Colors.grey.shade600,
-                  size: 20,
-                ),
-              ),
-            ),
-
-            const SizedBox(width: 12),
-
             // Text input field
             Expanded(
               child: Container(
@@ -115,11 +76,13 @@ class _MessageComposerState extends State<MessageComposer> {
                 child: TextField(
                   controller: _textController,
                   maxLines: null,
+                  maxLength: ChatService.maxMessageLength,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: InputDecoration(
                     hintText: 'Type a message...',
                     hintStyle: TextStyle(color: Colors.grey.shade500),
                     border: InputBorder.none,
+                    counterText: '',
                     contentPadding: const EdgeInsets.symmetric(
                       horizontal: 16,
                       vertical: 12,
@@ -132,42 +95,33 @@ class _MessageComposerState extends State<MessageComposer> {
 
             const SizedBox(width: 12),
 
-            // Send/Voice button
-            GestureDetector(
-              onTap: _hasText ? _sendTextMessage : _toggleVoiceRecording,
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: _hasText || _isRecording
-                      ? Colors.pink.shade500
-                      : Colors.grey.shade400,
-                  borderRadius: BorderRadius.circular(24),
-                  boxShadow: _hasText || _isRecording
-                      ? [
-                          BoxShadow(
-                            color: Colors.pink.shade200,
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
-                          ),
-                        ]
-                      : null,
-                ),
-                child: AnimatedSwitcher(
+            // Send button
+            Semantics(
+              button: true,
+              label: 'Send message',
+              child: GestureDetector(
+                onTap: _hasText ? _sendTextMessage : null,
+                child: AnimatedContainer(
                   duration: const Duration(milliseconds: 200),
-                  child: Icon(
-                    _hasText
-                        ? Icons.send_rounded
-                        : _isRecording
-                            ? Icons.stop
-                            : Icons.mic_outlined,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color:
+                        _hasText ? Colors.pink.shade500 : Colors.grey.shade400,
+                    borderRadius: BorderRadius.circular(24),
+                    boxShadow: _hasText
+                        ? [
+                            BoxShadow(
+                              color: Colors.pink.shade200,
+                              blurRadius: 8,
+                              offset: const Offset(0, 2),
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: const Icon(
+                    Icons.send_rounded,
                     color: Colors.white,
                     size: 20,
-                    key: ValueKey(_hasText
-                        ? 'send'
-                        : _isRecording
-                            ? 'stop'
-                            : 'mic'),
                   ),
                 ),
               ),
@@ -180,6 +134,7 @@ class _MessageComposerState extends State<MessageComposer> {
 
   @override
   void dispose() {
+    _textController.removeListener(_onControllerChanged);
     // Only dispose if we created the controller
     if (widget.controller == null) {
       _textController.dispose();

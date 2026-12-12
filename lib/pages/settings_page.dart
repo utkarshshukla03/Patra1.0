@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import 'auth/loginPage.dart';
+import '../resources/auth_method.dart';
+import '../services/account_service.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -10,9 +11,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-  bool notificationsEnabled = true;
-  bool locationEnabled = true;
-  bool darkModeEnabled = false;
 
   @override
   Widget build(BuildContext context) {
@@ -53,60 +51,9 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 _buildSettingsTile(
                   icon: Icons.lock_outline,
-                  title: 'Privacy',
-                  subtitle: 'Control your privacy settings',
-                  onTap: () {
-                    // TODO: Navigate to privacy settings
-                  },
-                ),
-                _buildSettingsTile(
-                  icon: Icons.security,
-                  title: 'Security',
-                  subtitle: 'Password and security options',
-                  onTap: () {
-                    // TODO: Navigate to security settings
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(height: 20),
-
-            // Preferences Section
-            _buildSettingsSection(
-              'Preferences',
-              [
-                _buildSwitchTile(
-                  icon: Icons.notifications_outlined,
-                  title: 'Notifications',
-                  subtitle: 'Enable push notifications',
-                  value: notificationsEnabled,
-                  onChanged: (value) {
-                    setState(() {
-                      notificationsEnabled = value;
-                    });
-                  },
-                ),
-                _buildSwitchTile(
-                  icon: Icons.location_on_outlined,
-                  title: 'Location Services',
-                  subtitle: 'Allow location access',
-                  value: locationEnabled,
-                  onChanged: (value) {
-                    setState(() {
-                      locationEnabled = value;
-                    });
-                  },
-                ),
-                _buildSwitchTile(
-                  icon: Icons.dark_mode_outlined,
-                  title: 'Dark Mode',
-                  subtitle: 'Enable dark theme',
-                  value: darkModeEnabled,
-                  onChanged: (value) {
-                    setState(() {
-                      darkModeEnabled = value;
-                    });
-                  },
+                  title: 'Change Password',
+                  subtitle: 'We\'ll email you a secure reset link',
+                  onTap: _sendPasswordReset,
                 ),
               ],
             ),
@@ -117,27 +64,11 @@ class _SettingsPageState extends State<SettingsPage> {
               'App',
               [
                 _buildSettingsTile(
-                  icon: Icons.help_outline,
-                  title: 'Help & Support',
-                  subtitle: 'Get help and contact support',
-                  onTap: () {
-                    // TODO: Navigate to help page
-                  },
-                ),
-                _buildSettingsTile(
                   icon: Icons.info_outline,
                   title: 'About',
                   subtitle: 'App version and information',
                   onTap: () {
                     _showAboutDialog();
-                  },
-                ),
-                _buildSettingsTile(
-                  icon: Icons.star_outline,
-                  title: 'Rate App',
-                  subtitle: 'Rate us on the app store',
-                  onTap: () {
-                    // TODO: Open app store rating
                   },
                 ),
               ],
@@ -146,6 +77,14 @@ class _SettingsPageState extends State<SettingsPage> {
 
             // Logout Button
             _buildLogoutButton(),
+            const SizedBox(height: 12),
+            TextButton(
+              onPressed: _showDeleteAccountDialog,
+              child: Text(
+                'Delete account',
+                style: TextStyle(color: Colors.red.shade400),
+              ),
+            ),
             const SizedBox(height: 20),
           ],
         ),
@@ -227,49 +166,6 @@ class _SettingsPageState extends State<SettingsPage> {
         color: Color(0xFF636E72),
       ),
       onTap: onTap,
-    );
-  }
-
-  Widget _buildSwitchTile({
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required bool value,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return ListTile(
-      leading: Container(
-        padding: const EdgeInsets.all(8),
-        decoration: BoxDecoration(
-          color: const Color(0xFF6C5CE7).withOpacity(0.1),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Icon(
-          icon,
-          color: const Color(0xFF6C5CE7),
-          size: 20,
-        ),
-      ),
-      title: Text(
-        title,
-        style: const TextStyle(
-          fontSize: 16,
-          fontWeight: FontWeight.w600,
-          color: Color(0xFF2D3436),
-        ),
-      ),
-      subtitle: Text(
-        subtitle,
-        style: const TextStyle(
-          fontSize: 14,
-          color: Color(0xFF636E72),
-        ),
-      ),
-      trailing: Switch(
-        value: value,
-        onChanged: onChanged,
-        activeColor: const Color(0xFF6C5CE7),
-      ),
     );
   }
 
@@ -379,13 +275,8 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
             SizedBox(height: 8),
             Text(
-              'A modern dating app built with Flutter.',
+              'Meet people on your campus.',
               style: TextStyle(fontSize: 14, color: Colors.grey),
-            ),
-            SizedBox(height: 16),
-            Text(
-              '© 2024 Patra. All rights reserved.',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
             ),
           ],
         ),
@@ -402,12 +293,10 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _logout() async {
     try {
       await FirebaseAuth.instance.signOut();
+      // AuthGate (the root route) shows the login page; close everything
+      // stacked on top of it.
       if (mounted) {
-        Navigator.pushAndRemoveUntil(
-          context,
-          MaterialPageRoute(builder: (context) => LoginPage()),
-          (route) => false,
-        );
+        Navigator.of(context).popUntil((route) => route.isFirst);
       }
     } catch (e) {
       if (mounted) {
@@ -419,5 +308,75 @@ class _SettingsPageState extends State<SettingsPage> {
         );
       }
     }
+  }
+
+  Future<void> _sendPasswordReset() async {
+    final email = FirebaseAuth.instance.currentUser?.email;
+    if (email == null) return;
+    final result = await AuthMethods().resetPassword(email: email);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result == 'Success'
+            ? 'Password reset link sent to $email'
+            : result),
+      ),
+    );
+  }
+
+  Future<void> _showDeleteAccountDialog() async {
+    final passwordController = TextEditingController();
+    final password = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Delete your account?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                'This permanently deletes your profile, stories, likes and matches. This can\'t be undone.'),
+            const SizedBox(height: 16),
+            TextField(
+              controller: passwordController,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Enter your password to confirm',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, passwordController.text),
+            child: const Text('Delete', style: TextStyle(color: Colors.red)),
+          ),
+        ],
+      ),
+    );
+    passwordController.dispose();
+    if (password == null || password.isEmpty || !mounted) return;
+
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => const Center(child: CircularProgressIndicator()),
+    );
+    final error = await AccountService.deleteAccount(password: password);
+    if (!mounted) return;
+    Navigator.of(context, rootNavigator: true).pop(); // progress dialog
+
+    if (error != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(error), backgroundColor: Colors.red),
+      );
+      return;
+    }
+    // Signed out now; AuthGate shows the login page.
+    Navigator.of(context).popUntil((route) => route.isFirst);
   }
 }

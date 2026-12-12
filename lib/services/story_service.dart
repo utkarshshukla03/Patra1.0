@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -6,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 import '../models/story.dart';
 import '../models/user.dart' as custom_models;
 import 'cloudinary_service.dart';
+import '../utils/firestore_logger.dart';
 
 class StoryService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -35,23 +35,25 @@ class StoryService {
         storyId: storyId,
       );
 
-      // Create story location
+      // Location is optional. When shared it is rounded to ~100 m so a
+      // story never reveals someone's exact position.
+      final hasLocation = latitude != null && longitude != null;
       final location = StoryLocation(
-        latitude: latitude ?? 30.3540, // Default to Thapar coordinates
-        longitude: longitude ?? 76.3636,
-        locationName: locationName.isNotEmpty
+        latitude: hasLocation ? _roundCoordinate(latitude) : 0,
+        longitude: hasLocation ? _roundCoordinate(longitude) : 0,
+        locationName: hasLocation && locationName.isNotEmpty
             ? locationName
-            : 'Thapar Institute of Engineering & Technology',
+            : (hasLocation ? 'Nearby' : ''),
+        hasCoordinates: hasLocation,
       );
 
       // Create story object
+      final photo = currentUser.primaryPhotoUrl;
       final story = Story(
         id: storyId,
         userId: currentUser.uid,
         username: currentUser.username,
-        userPhoto: currentUser.photoUrls?.isNotEmpty == true
-            ? currentUser.photoUrls!.first
-            : currentUser.photoUrl,
+        userPhoto: photo.isNotEmpty ? photo : null,
         storyImage: imageUrl,
         storyText: caption,
         timestamp: DateTime.now(),
@@ -62,7 +64,7 @@ class StoryService {
       );
 
       // Save to Firestore
-      await _storiesCollection.doc(storyId).set(story.toMap());
+      await _storiesCollection.doc(storyId).loggedSet(story.toMap());
 
       return story;
     } catch (e) {
@@ -79,23 +81,28 @@ class StoryService {
     try {
       // Create organized folder structure: stories/userId/timestamp_storyId
       final timestamp = DateTime.now().millisecondsSinceEpoch;
-      final folderPath = 'stories/$userId';
-      final fileName = '${timestamp}_$storyId';
-
-      return await CloudinaryService.uploadStoryImage(
-        File(imageFile.path),
-        folder: folderPath,
-        fileName: fileName,
+      final url = await CloudinaryService().uploadImageFromXFile(
+        imageFile,
+        folder: 'stories/$userId',
+        publicId: '${timestamp}_$storyId',
       );
+      if (url == null) throw Exception('Upload failed');
+      return url;
     } catch (e) {
       throw Exception('Failed to upload story image: $e');
     }
   }
 
-  /// Get all active stories (not expired) - simplified version
+  static double _roundCoordinate(double value) =>
+      (value * 1000).roundToDouble() / 1000;
+
+  /// Only stories that haven't expired (single-field index on expiresAt).
+  static Query get _unexpiredStories => _storiesCollection
+      .where('expiresAt', isGreaterThan: Timestamp.now());
+
+  /// Get all active stories (not expired)
   static Stream<List<Story>> getActiveStories() {
-    // Simple query without orderBy to avoid index requirements
-    return _storiesCollection.snapshots().map((snapshot) {
+    return _unexpiredStories.loggedSnapshots().map((snapshot) {
       final stories = snapshot.docs
           .map((doc) => Story.fromFirestore(doc))
           .where((story) => story.isActive && !story.isExpired)
@@ -112,7 +119,7 @@ class StoryService {
     // Simple query without orderBy to avoid composite index requirement
     return _storiesCollection
         .where('userId', isEqualTo: userId)
-        .snapshots()
+        .loggedSnapshots()
         .map((snapshot) {
       final stories = snapshot.docs
           .map((doc) => Story.fromFirestore(doc))
@@ -125,13 +132,15 @@ class StoryService {
     });
   }
 
-  /// Get stories for map display (with location data) - simplified version
+  /// Get stories for map display: unexpired stories that shared a location.
   static Stream<List<Story>> getStoriesForMap() {
-    // Simple query without orderBy to avoid index requirements
-    return _storiesCollection.snapshots().map((snapshot) {
+    return _unexpiredStories.loggedSnapshots().map((snapshot) {
       final stories = snapshot.docs
           .map((doc) => Story.fromFirestore(doc))
-          .where((story) => story.isActive && !story.isExpired)
+          .where((story) =>
+              story.isActive &&
+              !story.isExpired &&
+              story.location.hasCoordinates)
           .toList();
 
       // Sort client-side by timestamp descending
@@ -146,7 +155,7 @@ class StoryService {
       final currentUserId = _auth.currentUser?.uid;
       if (currentUserId == null) return;
 
-      await _storiesCollection.doc(storyId).update({
+      await _storiesCollection.doc(storyId).loggedUpdate({
         'viewedBy': FieldValue.arrayUnion([currentUserId]),
         'isViewed': true,
       });
@@ -164,10 +173,10 @@ class StoryService {
       }
 
       // Get story data before deletion
-      final storyDoc = await _storiesCollection.doc(storyId).get();
+      final storyDoc = await _storiesCollection.doc(storyId).loggedGet();
       if (storyDoc.exists) {
         // Delete from Firestore
-        await _storiesCollection.doc(storyId).delete();
+        await _storiesCollection.doc(storyId).loggedDelete();
         print('Story deleted successfully: $storyId');
         return true;
       }
@@ -178,41 +187,15 @@ class StoryService {
     }
   }
 
-  /// Initialize automatic cleanup service (call this when app starts)
-  static void initializeAutoCleanup() {
-    // Run cleanup every hour
-    Timer.periodic(const Duration(hours: 1), (timer) {
-      cleanupExpiredStories();
-    });
-
-    // Also run cleanup immediately
-    cleanupExpiredStories();
-  }
-
-  /// Clean up expired stories (call this periodically)
-  static Future<void> cleanupExpiredStories() async {
-    try {
-      final expiredStoriesQuery = await _storiesCollection
-          .where('expiresAt', isLessThan: Timestamp.now())
-          .get();
-
-      final batch = _firestore.batch();
-      for (final doc in expiredStoriesQuery.docs) {
-        batch.delete(doc.reference);
-      }
-
-      await batch.commit();
-      print('Cleaned up ${expiredStoriesQuery.docs.length} expired stories');
-    } catch (e) {
-      print('Error cleaning up expired stories: $e');
-    }
-  }
+  // Expired stories are never returned by the queries above. Deleting them
+  // (and their Cloudinary images) is a server-side job: enable a Firestore
+  // TTL policy on `stories.expiresAt` and a Cloud Function for the images.
 
   /// Get story analytics for a user
   static Future<Map<String, dynamic>> getStoryAnalytics(String userId) async {
     try {
       final userStoriesQuery =
-          await _storiesCollection.where('userId', isEqualTo: userId).get();
+          await _storiesCollection.where('userId', isEqualTo: userId).loggedGet();
 
       int totalStories = userStoriesQuery.docs.length;
       int totalViews = 0;

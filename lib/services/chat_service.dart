@@ -1,63 +1,51 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/chat_message.dart';
+import '../utils/firestore_logger.dart';
 
 class ChatService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   static final FirebaseAuth _auth = FirebaseAuth.instance;
 
-  // Send a message in a chat
+  static const int maxMessageLength = 2000;
+
+  // Send a message in a chat. The message and the match's lastMessage are
+  // written in one batch so they can't get out of sync.
   static Future<bool> sendMessage({
     required String matchId,
     required String receiverId,
     required String message,
+    String senderName = '',
     MessageType type = MessageType.text,
   }) async {
     try {
       final currentUser = _auth.currentUser;
-      if (currentUser == null) {
-        print('❌ No current user found');
-        return false;
-      }
+      if (currentUser == null) return false;
 
-      // Get current user data
-      final currentUserDoc =
-          await _firestore.collection('users').doc(currentUser.uid).get();
+      final content = message.trim();
+      if (content.isEmpty || content.length > maxMessageLength) return false;
 
-      if (!currentUserDoc.exists) {
-        print('❌ Current user document not found');
-        return false;
-      }
+      final matchRef = _firestore.collection('matches').doc(matchId);
+      final messageRef = matchRef.collection('messages').doc();
 
-      final currentUserData = currentUserDoc.data()!;
-      final senderName = currentUserData['username'] ?? 'Unknown';
-
-      // Create the message document
-      final messageData = {
+      final batch = _firestore.batch();
+      batch.set(messageRef, {
         'matchId': matchId,
         'senderId': currentUser.uid,
         'receiverId': receiverId,
-        'senderName': senderName,
-        'content': message,
+        'senderName': senderName.isNotEmpty
+            ? senderName
+            : (currentUser.displayName ?? ''),
+        'content': content,
         'type': type.toString().split('.').last, // Convert enum to string
         'timestamp': FieldValue.serverTimestamp(),
         'isRead': false,
-      };
-
-      // Add the message to the messages subcollection under the match
-      final messageRef = await _firestore
-          .collection('matches')
-          .doc(matchId)
-          .collection('messages')
-          .add(messageData);
-
-      // Update the match document with the last message
-      await _firestore.collection('matches').doc(matchId).update({
-        'lastMessage': message,
+      });
+      batch.update(matchRef, {
+        'lastMessage': content,
         'lastMessageAt': FieldValue.serverTimestamp(),
       });
-
-      print('✅ Message sent successfully');
+      await batch.loggedCommit('sendMessage');
       return true;
     } catch (e) {
       print('❌ Error sending message: $e');
@@ -72,7 +60,7 @@ class ChatService {
         .doc(matchId)
         .collection('messages')
         .orderBy('timestamp', descending: false)
-        .snapshots()
+        .loggedSnapshots()
         .map((snapshot) {
       return snapshot.docs.map((doc) {
         final data = doc.data();
@@ -101,7 +89,7 @@ class ChatService {
           .collection('messages')
           .where('receiverId', isEqualTo: currentUserId)
           .where('isRead', isEqualTo: false)
-          .get();
+          .loggedGet();
 
       // Mark them as read using batch
       final batch = _firestore.batch();
@@ -110,7 +98,7 @@ class ChatService {
       }
 
       if (unreadMessages.docs.isNotEmpty) {
-        await batch.commit();
+        await batch.loggedCommit('markMessagesRead');
         print('✅ Marked ${unreadMessages.docs.length} messages as read');
       }
     } catch (e) {
@@ -127,63 +115,8 @@ class ChatService {
         .collection('messages')
         .where('receiverId', isEqualTo: currentUserId)
         .where('isRead', isEqualTo: false)
-        .snapshots()
+        .loggedSnapshots()
         .map((snapshot) => snapshot.docs.length);
-  }
-
-  // Get all unread message count for current user (across all matches)
-  static Stream<int> getTotalUnreadMessageCount() {
-    final currentUser = _auth.currentUser;
-    if (currentUser == null) {
-      return Stream.value(0);
-    }
-
-    // This requires getting all matches and counting unread messages in each
-    return _firestore
-        .collection('matches')
-        .where('isActive', isEqualTo: true)
-        .snapshots()
-        .asyncMap((matchSnapshot) async {
-      int totalUnread = 0;
-
-      for (final matchDoc in matchSnapshot.docs) {
-        final matchData = matchDoc.data();
-        final user1Id = matchData['user1Id'];
-        final user2Id = matchData['user2Id'];
-
-        // Check if current user is part of this match
-        if (user1Id == currentUser.uid || user2Id == currentUser.uid) {
-          final unreadSnapshot = await _firestore
-              .collection('matches')
-              .doc(matchDoc.id)
-              .collection('messages')
-              .where('receiverId', isEqualTo: currentUser.uid)
-              .where('isRead', isEqualTo: false)
-              .get();
-
-          totalUnread += unreadSnapshot.docs.length;
-        }
-      }
-
-      return totalUnread;
-    });
-  }
-
-  // Delete a message
-  static Future<bool> deleteMessage(String matchId, String messageId) async {
-    try {
-      await _firestore
-          .collection('matches')
-          .doc(matchId)
-          .collection('messages')
-          .doc(messageId)
-          .delete();
-      print('✅ Message deleted successfully');
-      return true;
-    } catch (e) {
-      print('❌ Error deleting message: $e');
-      return false;
-    }
   }
 
   // Send typing indicator
@@ -206,7 +139,7 @@ class ChatService {
           .doc(matchId)
           .collection('typing_indicators')
           .doc(currentUser.uid)
-          .set(typingData);
+          .loggedSet(typingData);
     } catch (e) {
       print('❌ Error sending typing indicator: $e');
     }
@@ -219,7 +152,7 @@ class ChatService {
         .doc(matchId)
         .collection('typing_indicators')
         .doc(otherUserId)
-        .snapshots()
+        .loggedSnapshots()
         .map((doc) {
       if (!doc.exists) return false;
       final data = doc.data()!;
@@ -247,103 +180,5 @@ class ChatService {
       default:
         return MessageType.text;
     }
-  }
-
-  // Get recent chats (matches with messages)
-  static Stream<List<Map<String, dynamic>>> getRecentChats() {
-    final currentUser = _auth.currentUser;
-    if (currentUser == null) {
-      return Stream.value([]);
-    }
-
-    // Get matches where user is involved and has messages
-    return _firestore
-        .collection('matches')
-        .where('isActive', isEqualTo: true)
-        .snapshots()
-        .asyncMap((matchSnapshot) async {
-      final List<Map<String, dynamic>> chats = [];
-
-      for (final matchDoc in matchSnapshot.docs) {
-        final matchData = matchDoc.data();
-        final user1Id = matchData['user1Id'];
-        final user2Id = matchData['user2Id'];
-
-        // Check if current user is part of this match
-        if (user1Id == currentUser.uid || user2Id == currentUser.uid) {
-          final otherUserId = user1Id == currentUser.uid ? user2Id : user1Id;
-          final otherUserData = user1Id == currentUser.uid
-              ? matchData['user2Data']
-              : matchData['user1Data'];
-
-          // Get message count for this match
-          final messageSnapshot = await _firestore
-              .collection('matches')
-              .doc(matchDoc.id)
-              .collection('messages')
-              .get();
-
-          if (messageSnapshot.docs.isNotEmpty) {
-            // Get unread count
-            final unreadSnapshot = await _firestore
-                .collection('matches')
-                .doc(matchDoc.id)
-                .collection('messages')
-                .where('receiverId', isEqualTo: currentUser.uid)
-                .where('isRead', isEqualTo: false)
-                .get();
-
-            chats.add({
-              'matchId': matchDoc.id,
-              'otherUserId': otherUserId,
-              'otherUserData': otherUserData,
-              'lastMessage': matchData['lastMessage'],
-              'lastMessageAt': matchData['lastMessageAt'],
-              'unreadCount': unreadSnapshot.docs.length,
-            });
-          }
-        }
-      }
-
-      // Sort by last message time
-      chats.sort((a, b) {
-        final aTime = a['lastMessageAt'] as Timestamp?;
-        final bTime = b['lastMessageAt'] as Timestamp?;
-        if (aTime == null && bTime == null) return 0;
-        if (aTime == null) return 1;
-        if (bTime == null) return -1;
-        return bTime.compareTo(aTime);
-      });
-
-      return chats;
-    });
-  }
-
-  // Send image message
-  static Future<bool> sendImageMessage({
-    required String matchId,
-    required String receiverId,
-    required String imageUrl,
-  }) async {
-    return await sendMessage(
-      matchId: matchId,
-      receiverId: receiverId,
-      message: imageUrl,
-      type: MessageType.image,
-    );
-  }
-
-  // Send voice message
-  static Future<bool> sendVoiceMessage({
-    required String matchId,
-    required String receiverId,
-    required String voiceUrl,
-  }) async {
-    return await sendMessage(
-      matchId: matchId,
-      receiverId: receiverId,
-      message: voiceUrl,
-      type: MessageType.voice,
-    );
   }
 }

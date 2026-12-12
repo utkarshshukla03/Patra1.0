@@ -1,11 +1,260 @@
 rules_version = '2';
 
+// Patra Firestore security rules.
+//
+// Data model notes:
+// - users/{uid}                  public profile (no email, no date of birth)
+// - users/{uid}/private/{doc}    owner-only data (email, dateOfBirth)
+// - usernames/{lowercaseName}    username reservations ({uid})
+// - likes, super_likes, dislikes doc id = "{fromUid}_{toUid}"
+// - matches/{id}                 new matches use id = "{smallerUid}_{largerUid}";
+//                                legacy matches have auto ids and are still readable
+// - blocks/{blockerUid_blockedUid}, reports/{autoId}
+// - stories/{id}
+//
+// Firebase UIDs never contain "_", so splitting composite ids on "_" is safe.
 service cloud.firestore {
   match /databases/{database}/documents {
-    // TEMPORARY: Allow all operations for development/import
-    // TODO: Restore proper auth rules after import is complete
+
+    // ---------- helpers ----------
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function me() {
+      return request.auth.uid;
+    }
+
+    function collegeEmail() {
+      return request.auth.token.email is string
+        && request.auth.token.email.lower().matches('.*@thapar[.]edu$');
+    }
+
+    // A signed-in user with a verified college email. Required for almost everything.
+    function verified() {
+      return signedIn()
+        && request.auth.token.email_verified == true
+        && collegeEmail();
+    }
+
+    function docPath(collection, id) {
+      return /databases/$(database)/documents/$(collection)/$(id);
+    }
+
+    function likedAfter(fromUid, toUid) {
+      return existsAfter(docPath('likes', fromUid + '_' + toUid))
+        || existsAfter(docPath('super_likes', fromUid + '_' + toUid));
+    }
+
+    function isMatchMember(m) {
+      return me() == m.user1Id || me() == m.user2Id;
+    }
+
+    function matchData(matchId) {
+      return get(docPath('matches', matchId)).data;
+    }
+
+    // Public profile must not carry private fields, and age (if set) must be 18+.
+    function validPublicProfile(data, userId) {
+      return data.uid == userId
+        && !('email' in data)
+        && !('dateOfBirth' in data)
+        && (!('age' in data) || data.age == null || (data.age is int && data.age >= 18));
+    }
+
+    // Like / super-like / dislike documents: id must be "{me}_{toUserId}".
+    function validSwipeWrite(swipeId) {
+      return verified()
+        && request.resource.data.fromUserId == me()
+        && request.resource.data.toUserId is string
+        && request.resource.data.toUserId != me()
+        && swipeId == me() + '_' + request.resource.data.toUserId;
+    }
+
+    // ---------- users ----------
+    match /users/{userId} {
+      allow read: if verified();
+      allow create, update: if verified()
+        && me() == userId
+        && validPublicProfile(request.resource.data, userId);
+      allow delete: if signedIn() && me() == userId;
+
+      match /private/{docId} {
+        allow read, write: if signedIn() && me() == userId;
+      }
+    }
+
+    // ---------- usernames (uniqueness) ----------
+    match /usernames/{name} {
+      allow read: if signedIn();
+      allow create: if verified()
+        && request.resource.data.uid == me()
+        && name == name.lower()
+        && name.size() >= 2 && name.size() <= 20;
+      allow delete: if signedIn() && resource.data.uid == me();
+      allow update: if false;
+    }
+
+    // ---------- likes / super likes ----------
+    match /likes/{swipeId} {
+      allow get: if verified() && me() in swipeId.split('_');
+      allow list: if verified()
+        && (resource.data.toUserId == me() || resource.data.fromUserId == me());
+      allow create: if validSwipeWrite(swipeId);
+      allow delete: if verified() && resource.data.fromUserId == me();
+      allow update: if false;
+    }
+
+    match /super_likes/{swipeId} {
+      allow get: if verified() && me() in swipeId.split('_');
+      allow list: if verified()
+        && (resource.data.toUserId == me() || resource.data.fromUserId == me());
+      allow create: if validSwipeWrite(swipeId);
+      allow delete: if verified() && resource.data.fromUserId == me();
+      allow update: if false;
+    }
+
+    // Only the person who disliked can see their dislike.
+    match /dislikes/{swipeId} {
+      allow get: if verified() && swipeId.split('_')[0] == me();
+      allow list: if verified() && resource.data.fromUserId == me();
+      allow create, update: if validSwipeWrite(swipeId);
+      allow delete: if verified() && resource.data.fromUserId == me();
+    }
+
+    // Legacy QR like requests (no longer written by the app).
+    match /like_requests/{requestId} {
+      allow read: if verified()
+        && (resource.data.toUserId == me() || resource.data.fromUserId == me());
+      allow delete: if verified()
+        && (resource.data.toUserId == me() || resource.data.fromUserId == me());
+      allow create, update: if false;
+    }
+
+    // ---------- matches ----------
+    match /matches/{matchId} {
+      allow get: if verified()
+        && (me() in matchId.split('_')
+            || resource.data.user1Id == me()
+            || resource.data.user2Id == me());
+      allow list: if verified()
+        && (resource.data.user1Id == me() || resource.data.user2Id == me());
+
+      // A match can only be created when both people have liked each other.
+      allow create: if verified()
+        && request.resource.data.user1Id < request.resource.data.user2Id
+        && matchId == request.resource.data.user1Id + '_' + request.resource.data.user2Id
+        && isMatchMember(request.resource.data)
+        && request.resource.data.isActive == true
+        && likedAfter(request.resource.data.user1Id, request.resource.data.user2Id)
+        && likedAfter(request.resource.data.user2Id, request.resource.data.user1Id);
+
+      // Members may update last-message info or unmatch. Inactive matches are frozen.
+      allow update: if verified()
+        && isMatchMember(resource.data)
+        && resource.data.isActive == true
+        && request.resource.data.diff(resource.data).affectedKeys()
+             .hasOnly(['lastMessage', 'lastMessageAt', 'isActive', 'unmatchedBy', 'unmatchedAt'])
+        && (request.resource.data.isActive == true
+            || request.resource.data.unmatchedBy == me());
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if verified() && isMatchMember(matchData(matchId));
+
+        allow create: if verified()
+          && isMatchMember(matchData(matchId))
+          && matchData(matchId).isActive == true
+          && request.resource.data.senderId == me()
+          && (request.resource.data.receiverId == matchData(matchId).user1Id
+              || request.resource.data.receiverId == matchData(matchId).user2Id)
+          && request.resource.data.receiverId != me()
+          && request.resource.data.content is string
+          && request.resource.data.content.size() > 0
+          && request.resource.data.content.size() <= 2000
+          && request.resource.data.isRead == false;
+
+        // Only the receiver can mark a message as read.
+        allow update: if verified()
+          && resource.data.receiverId == me()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+
+        allow delete: if false;
+      }
+
+      match /typing_indicators/{userId} {
+        allow read: if verified() && isMatchMember(matchData(matchId));
+        allow write: if verified()
+          && userId == me()
+          && isMatchMember(matchData(matchId));
+      }
+    }
+
+    // ---------- match notifications ----------
+    function validMatchNotification(data) {
+      return data.matchId is string
+        && isMatchMember(getAfter(docPath('matches', data.matchId)).data)
+        && (data.toUserId == getAfter(docPath('matches', data.matchId)).data.user1Id
+            || data.toUserId == getAfter(docPath('matches', data.matchId)).data.user2Id);
+    }
+
+    match /match_notifications/{notificationId} {
+      allow read: if verified() && resource.data.toUserId == me();
+      allow create: if verified() && validMatchNotification(request.resource.data);
+      allow update: if verified()
+        && resource.data.toUserId == me()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']);
+      allow delete: if verified() && resource.data.toUserId == me();
+    }
+
+    // ---------- safety ----------
+    match /blocks/{blockId} {
+      allow get: if verified() && me() in blockId.split('_');
+      allow list: if verified()
+        && (resource.data.blockerId == me() || resource.data.blockedId == me());
+      allow create: if verified()
+        && request.resource.data.blockerId == me()
+        && request.resource.data.blockedId is string
+        && request.resource.data.blockedId != me()
+        && blockId == me() + '_' + request.resource.data.blockedId;
+      allow delete: if verified() && resource.data.blockerId == me();
+      allow update: if false;
+    }
+
+    // Reports are write-only for clients; review them with the Admin SDK / console.
+    match /reports/{reportId} {
+      allow create: if verified()
+        && request.resource.data.reporterId == me()
+        && request.resource.data.reportedUserId is string
+        && request.resource.data.reason is string;
+      allow read, update, delete: if false;
+    }
+
+    // ---------- stories ----------
+    match /stories/{storyId} {
+      allow read: if verified();
+
+      allow create: if verified()
+        && request.resource.data.userId == me()
+        && request.resource.data.viewedBy.size() == 0
+        && request.resource.data.expiresAt <= request.time + duration.value(25, 'h');
+
+      // Owner may edit; anyone else may only add themselves to viewedBy.
+      allow update: if verified()
+        && (resource.data.userId == me()
+            || (request.resource.data.diff(resource.data).affectedKeys()
+                  .hasOnly(['viewedBy', 'isViewed'])
+                && request.resource.data.viewedBy.toSet()
+                     .difference(resource.data.viewedBy.toSet()).hasOnly([me()])));
+
+      allow delete: if verified() && resource.data.userId == me();
+    }
+
+    // Everything else (email_otps, swipes, user_analytics, interactions, ...) is
+    // server-only (Admin SDK bypasses these rules).
     match /{document=**} {
-      allow read, write: if true; // Temporarily allow all operations
+      allow read, write: if false;
     }
   }
 }

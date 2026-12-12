@@ -34,6 +34,7 @@ class _MapboxStoryMapState extends State<MapboxStoryMap>
 
   List<Marker> _markers = [];
   List<CircleMarker> _heatCircles = [];
+  Marker? _userMarker;
 
   // Map style URLs
   String _currentTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
@@ -44,6 +45,15 @@ class _MapboxStoryMapState extends State<MapboxStoryMap>
     super.initState();
     _checkLocationPermission();
     _addHeatPoints();
+  }
+
+  @override
+  void didUpdateWidget(covariant MapboxStoryMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // New or deleted stories arrive as a new heatPoints list.
+    if (!identical(oldWidget.heatPoints, widget.heatPoints)) {
+      _addHeatPoints();
+    }
   }
 
   @override
@@ -156,9 +166,9 @@ class _MapboxStoryMapState extends State<MapboxStoryMap>
 
       _mapController.move(userLatLng, 16.0);
 
-      // Add user location marker
+      // Show (or move) the single user location marker
       setState(() {
-        _markers.add(
+        _userMarker = (
           Marker(
             width: 30,
             height: 30,
@@ -174,7 +184,7 @@ class _MapboxStoryMapState extends State<MapboxStoryMap>
                 size: 20,
               ),
             ),
-          ),
+          )
         );
       });
     }
@@ -205,7 +215,7 @@ class _MapboxStoryMapState extends State<MapboxStoryMap>
                 maxZoom: 18,
               ),
               CircleLayer(circles: _heatCircles),
-              MarkerLayer(markers: _markers),
+              MarkerLayer(markers: [..._markers, if (_userMarker != null) _userMarker!]),
             ],
           ),
 

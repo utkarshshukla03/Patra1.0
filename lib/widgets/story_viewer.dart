@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/story_map.dart';
+import '../services/story_service.dart';
 import '../utils/text_utils.dart';
+import 'user_avatar.dart';
 
 class StoryViewer extends StatefulWidget {
   final List<UserStory> stories;
@@ -25,6 +27,7 @@ class _StoryViewerState extends State<StoryViewer>
 
   int _currentStoryIndex = 0;
   bool _isPaused = false;
+  bool _isClosing = false;
 
   @override
   void initState() {
@@ -36,6 +39,13 @@ class _StoryViewerState extends State<StoryViewer>
       duration: const Duration(seconds: 5), // 5 seconds per story
       vsync: this,
     );
+    // A status listener (instead of forward().then) keeps auto-advance
+    // working after a pause/resume.
+    _progressController.addStatusListener((status) {
+      if (status == AnimationStatus.completed && !_isPaused && mounted) {
+        _nextStory();
+      }
+    });
 
     _fadeController = AnimationController(
       duration: const Duration(milliseconds: 300),
@@ -48,11 +58,10 @@ class _StoryViewerState extends State<StoryViewer>
 
   void _startStoryProgress() {
     _progressController.reset();
-    _progressController.forward().then((_) {
-      if (!_isPaused && mounted) {
-        _nextStory();
-      }
-    });
+    _progressController.forward();
+    if (_currentStoryIndex < widget.stories.length) {
+      StoryService.markStoryAsViewed(widget.stories[_currentStoryIndex].id);
+    }
   }
 
   void _nextStory() {
@@ -98,9 +107,12 @@ class _StoryViewerState extends State<StoryViewer>
   }
 
   void _closeViewer() {
+    if (_isClosing) return; // auto-advance and a tap can race
+    _isClosing = true;
+    _progressController.stop();
     HapticFeedback.lightImpact();
     _fadeController.reverse().then((_) {
-      Navigator.of(context).pop();
+      if (mounted) Navigator.of(context).pop();
     });
   }
 
@@ -249,10 +261,7 @@ class _StoryViewerState extends State<StoryViewer>
       child: Row(
         children: [
           // User avatar
-          CircleAvatar(
-            radius: 20,
-            backgroundImage: NetworkImage(story.userPhoto),
-          ),
+          UserAvatar(photoUrl: story.userPhoto, radius: 20),
           SizedBox(width: 12),
 
           // User info
@@ -357,6 +366,7 @@ class _StoryViewerState extends State<StoryViewer>
               ),
 
             // Location info
+            if (story.location.locationName.isNotEmpty)
             Row(
               children: [
                 Icon(

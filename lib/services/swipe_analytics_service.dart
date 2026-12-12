@@ -1,5 +1,6 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import '../utils/firestore_logger.dart';
 
 class SwipeAnalyticsService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
@@ -12,7 +13,7 @@ class SwipeAnalyticsService {
       if (uid == null) return null;
 
       final DocumentSnapshot doc =
-          await _firestore.collection('user_analytics').doc(uid).get();
+          await _firestore.collection('user_analytics').doc(uid).loggedGet();
 
       if (doc.exists) {
         return doc.data() as Map<String, dynamic>?;
@@ -43,7 +44,7 @@ class SwipeAnalyticsService {
           .where('userId', isEqualTo: uid)
           .orderBy('timestamp', descending: true)
           .limit(limit)
-          .get();
+          .loggedGet();
 
       return querySnapshot.docs
           .map((doc) => {
@@ -74,7 +75,7 @@ class SwipeAnalyticsService {
       }
 
       final QuerySnapshot querySnapshot =
-          await query.orderBy('timestamp', descending: true).get();
+          await query.orderBy('timestamp', descending: true).loggedGet();
 
       List<Map<String, dynamic>> incomingSwipes = [];
 
@@ -83,7 +84,7 @@ class SwipeAnalyticsService {
 
         // Get the swiper's user data
         final DocumentSnapshot userDoc =
-            await _firestore.collection('users').doc(swipeData['userId']).get();
+            await _firestore.collection('users').doc(swipeData['userId']).loggedGet();
 
         if (userDoc.exists) {
           final userData = userDoc.data() as Map<String, dynamic>;
@@ -138,7 +139,7 @@ class SwipeAnalyticsService {
           '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
 
       final DocumentSnapshot doc =
-          await _firestore.collection('user_analytics').doc(uid).get();
+          await _firestore.collection('user_analytics').doc(uid).loggedGet();
 
       print('🔍 Checking daily swipe info for user $uid on $dateKey');
 
@@ -184,7 +185,7 @@ class SwipeAnalyticsService {
       final dateKey =
           '${today.year}-${today.month.toString().padLeft(2, '0')}-${today.day.toString().padLeft(2, '0')}';
 
-      await _firestore.collection('user_analytics').doc(uid).update({
+      await _firestore.collection('user_analytics').doc(uid).loggedUpdate({
         'dailySwipes.$dateKey': 0,
       });
 

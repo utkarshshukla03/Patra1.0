@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/story_map.dart';
@@ -19,6 +20,7 @@ class _DiscoveryPageState extends State<DiscoveryPage>
 
   List<HeatPoint> _heatPoints = [];
   bool _isLoading = true;
+  StreamSubscription? _storiesSubscription;
 
   @override
   void initState() {
@@ -40,7 +42,8 @@ class _DiscoveryPageState extends State<DiscoveryPage>
   void _loadMapData() async {
     try {
       // Listen to real-time stories from StoryService
-      StoryService.getStoriesForMap().listen((stories) {
+      _storiesSubscription?.cancel();
+      _storiesSubscription = StoryService.getStoriesForMap().listen((stories) {
         if (mounted) {
           // Convert stories to HeatPoints for map display
           final heatPoints = stories
@@ -75,10 +78,18 @@ class _DiscoveryPageState extends State<DiscoveryPage>
             _isLoading = false;
           });
 
-          // Start map animation after data is loaded
-          if (_heatPoints.isNotEmpty) {
-            _mapController.forward();
-          }
+          // Start map animation after data is loaded (also when there are
+          // no stories yet, otherwise the map stays invisible).
+          _mapController.forward();
+        }
+      }, onError: (e) {
+        print('Error loading map data: $e');
+        if (mounted) {
+          setState(() {
+            _heatPoints = [];
+            _isLoading = false;
+          });
+          _mapController.forward();
         }
       });
     } catch (e) {
@@ -94,6 +105,7 @@ class _DiscoveryPageState extends State<DiscoveryPage>
 
   @override
   void dispose() {
+    _storiesSubscription?.cancel();
     _mapController.dispose();
     super.dispose();
   }
