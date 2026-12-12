@@ -12,26 +12,25 @@ class CreateAccountPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
       body: SafeArea(
         child: Column(
           children: [
             const SignupProgressHeader(step: SignupSteps.createAccount),
             Expanded(
               child: EmailPasswordStepPage(
-          showBackButton: true,
-          onBack: () => Navigator.of(context).pop(),
-          onNext: (email, password) async {
-            final result = await AuthMethods()
-                .createAccount(email: email, password: password);
-            if (result != 'Success') return result;
-            // Signed in now; return to the root so AuthGate can take over.
-            if (context.mounted) {
-              Navigator.of(context).popUntil((route) => route.isFirst);
-            }
-            return null;
-          },
-        ),
+                showBackButton: true,
+                onBack: () => Navigator.of(context).pop(),
+                onNext: (email, password) async {
+                  final result = await AuthMethods()
+                      .createAccount(email: email, password: password);
+                  if (result != 'Success') return result;
+                  // Signed in now; return to the root so AuthGate can take over.
+                  if (context.mounted) {
+                    Navigator.of(context).popUntil((route) => route.isFirst);
+                  }
+                  return null;
+                },
+              ),
             ),
           ],
         ),

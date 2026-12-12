@@ -1,15 +1,23 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_card_swiper/flutter_card_swiper.dart';
-import 'package:lottie/lottie.dart';
-import 'package:patra_initial/pages/services/chat.dart';
-import '../models/user.dart' as UserModel;
+
+import '../models/user.dart' as user_model;
+import '../pages/profile_modal.dart';
 import '../services/discovery_service.dart';
 import '../services/like_service.dart';
-import '../pages/profile_modal.dart';
+import '../theme/theme.dart';
 import '../utils/text_utils.dart';
+import '../widgets/patra_nav_bar.dart';
+import '../widgets/swipe_card.dart';
+import '../widgets/ui/ui.dart';
 
+/// The Home tab: the swipe deck.
 class HomePage extends StatefulWidget {
-  const HomePage({Key? key}) : super(key: key);
+  /// Switches to the Discover tab, offered when the deck runs out.
+  final VoidCallback? onExploreDiscover;
+
+  const HomePage({super.key, this.onExploreDiscover});
 
   @override
   State<HomePage> createState() => _HomePageState();
@@ -19,12 +27,24 @@ class _HomePageState extends State<HomePage> {
   // The ML recommendation service isn't deployed yet (see PROJECT_STATUS.md),
   // so the feed comes straight from Firestore.
   final DiscoveryService _discoveryService = DiscoveryService();
-  List<UserModel.User> users = [];
-  bool isLoading = true;
-  bool isLoadingMore = false;
-  String? error;
-  int _deckVersion = 0; // Forces a fresh CardSwiper for each new batch
-  final CardSwiperController controller = CardSwiperController();
+  final CardSwiperController _controller = CardSwiperController();
+
+  List<user_model.User> _users = [];
+  bool _isLoading = true;
+  String? _error;
+
+  /// Forces a fresh CardSwiper for each new batch.
+  int _deckVersion = 0;
+
+  /// Index of the card on top of the deck.
+  int _topIndex = 0;
+
+  /// People removed by a block: their card leaves the deck without a pass
+  /// being recorded.
+  final Set<String> _removedIds = {};
+
+  bool get _hasCard =>
+      !_isLoading && _error == null && _topIndex < _users.length;
 
   @override
   void initState() {
@@ -34,35 +54,49 @@ class _HomePageState extends State<HomePage> {
 
   @override
   void dispose() {
-    controller.dispose();
+    _controller.dispose();
     super.dispose();
   }
 
   Future<void> _loadUsers({bool reset = true}) async {
     if (reset) _discoveryService.reset();
     setState(() {
-      if (reset) isLoading = true;
-      isLoadingMore = !reset;
-      error = null;
+      _isLoading = true;
+      _error = null;
     });
 
     try {
-      final usersData = await _discoveryService.nextBatch(count: 20);
+      final data = await _discoveryService.nextBatch(count: 20);
       if (!mounted) return;
       setState(() {
-        users = usersData.map((data) => UserModel.User.fromMap(data)).toList();
+        _users = data.map((d) => user_model.User.fromMap(d)).toList();
+        _topIndex = 0;
         _deckVersion++;
-        isLoading = false;
-        isLoadingMore = false;
+        _isLoading = false;
       });
+      _precacheAround(0);
     } catch (e) {
-      print('❌ Failed to load users: $e');
+      debugPrint('Failed to load users: $e');
       if (!mounted) return;
       setState(() {
-        error = 'Could not load profiles. Check your connection and try again.';
-        isLoading = false;
-        isLoadingMore = false;
+        _error = "We couldn't load profiles. Check your connection and "
+            'try again.';
+        _isLoading = false;
       });
+    }
+  }
+
+  /// Warms the image cache for the top card's photos and the next card's
+  /// first photo, so swiping doesn't flash an empty card.
+  void _precacheAround(int index) {
+    void warm(String url) => precacheImage(NetworkImage(url), context,
+        onError: (_, __) {});
+
+    if (index < _users.length) {
+      SwipeCard.photosOf(_users[index]).take(2).forEach(warm);
+    }
+    if (index + 1 < _users.length) {
+      SwipeCard.photosOf(_users[index + 1]).take(1).forEach(warm);
     }
   }
 
@@ -71,45 +105,31 @@ class _HomePageState extends State<HomePage> {
     int? currentIndex,
     CardSwiperDirection direction,
   ) {
-    _handleSwipeAction(previousIndex, direction);
+    setState(() => _topIndex = currentIndex ?? _users.length);
+    _precacheAround(_topIndex);
+    _recordSwipe(previousIndex, direction);
     return true;
   }
 
-  Future<void> _handleSwipeAction(
-      int index, CardSwiperDirection direction) async {
-    if (index < 0 || index >= users.length) return;
+  Future<void> _recordSwipe(int index, CardSwiperDirection direction) async {
+    if (index < 0 || index >= _users.length) return;
+    final user = _users[index];
+    _discoveryService.markSeen(user.uid);
+    if (_removedIds.remove(user.uid)) return;
 
-    final swipedUser = users[index];
-    final bool isLike = direction == CardSwiperDirection.right;
-    final bool isSuperLike = direction == CardSwiperDirection.top;
-    final bool isDislike = direction == CardSwiperDirection.left;
-    _discoveryService.markSeen(swipedUser.uid);
+    final bool ok = switch (direction) {
+      CardSwiperDirection.top => await LikeService.sendSuperLike(user.uid),
+      CardSwiperDirection.right => await LikeService.sendLike(user.uid),
+      CardSwiperDirection.left => await LikeService.sendDislike(user.uid),
+      _ => true,
+    };
 
-    bool success = false;
-    if (isSuperLike) {
-      success = await LikeService.sendSuperLike(swipedUser.uid);
-    } else if (isLike) {
-      success = await LikeService.sendLike(swipedUser.uid);
-    } else if (isDislike) {
-      success = await LikeService.sendDislike(swipedUser.uid);
-    }
-
-    if (!mounted) return;
-    final name = TextUtils.formatUsername(swipedUser.username);
-    if (!success) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not save your swipe on $name. Try again later.'),
-          backgroundColor: Colors.red,
-        ),
-      );
-    } else if (isLike || isSuperLike) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('You ${isSuperLike ? 'super liked' : 'liked'} $name!'),
-          duration: const Duration(seconds: 1),
-          backgroundColor: isSuperLike ? Colors.blue : Colors.green,
-        ),
+    // Successful swipes need no message: the card leaving says it all.
+    if (!ok && mounted) {
+      AppSnackbar.error(
+        context,
+        "Couldn't save your swipe on "
+        '${TextUtils.formatUsername(user.username)}. Check your connection.',
       );
     }
   }
@@ -118,444 +138,198 @@ class _HomePageState extends State<HomePage> {
     if (_discoveryService.hasMore) {
       _loadUsers(reset: false);
     } else if (mounted) {
-      setState(() => users = []);
+      setState(() => _users = []);
     }
   }
 
+  void _swipe(CardSwiperDirection direction) {
+    if (!_hasCard) return;
+    HapticFeedback.mediumImpact();
+    _controller.swipe(direction);
+  }
+
+  /// After a block from the card's menu: send the card away.
+  void _removeTopCard(user_model.User user) {
+    _removedIds.add(user.uid);
+    _controller.swipe(CardSwiperDirection.left);
+  }
+
+  /// The full profile, opened from the top card, with the same actions as
+  /// the buttons under the deck.
+  void _showUserProfile(user_model.User user) {
+    ProfileModal.show(
+      context,
+      user: user,
+      onPass: () => _swipe(CardSwiperDirection.left),
+      onSuperLike: () => _swipe(CardSwiperDirection.top),
+      onLike: () => _swipe(CardSwiperDirection.right),
+      onRemoved: () => _removeTopCard(user),
+    );
+  }
+
+  // ---------- build ----------
+
   @override
   Widget build(BuildContext context) {
+    final showDeckChrome = _error == null && (_isLoading || _users.isNotEmpty);
+
     return Scaffold(
-      backgroundColor: const Color.fromARGB(255, 255, 254, 254),
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        automaticallyImplyLeading: false,
-        toolbarHeight: 80, // Increased height for more space
-        flexibleSpace: SafeArea(
-          child: Container(
-            padding: EdgeInsets.only(top: 16), // Safe area padding
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                // Empty left side for spacing
-                SizedBox(width: 48),
-                // Center content (logo + title)
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      child: Image.asset(
-                        'assets/Patra_logo.png',
-                        width: 28,
-                        height: 28,
-                        fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) {
-                          print('Error loading Patra logo: $error');
-                          return Icon(Icons.favorite,
-                              size: 28, color: Colors.red);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'Patra',
-                      style: TextStyle(
-                        fontFamily: 'Ginger',
-                        color: const Color.fromARGB(255, 13, 13, 13),
-                        fontWeight: FontWeight.bold,
-                        fontSize: 28,
-                      ),
-                    ),
-                  ],
-                ),
-                // Right side (chat icon)
-                Container(
-                  margin: EdgeInsets.only(right: 8),
-                  child: IconButton(
-                    icon: Container(
-                      width: 24,
-                      height: 24,
-                      child: Image.asset(
-                        'assets/chat_icon.png',
-                        width: 24,
-                        height: 24,
-                        fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) {
-                          print('Error loading chat icon: $error');
-                          return Icon(
-                            Icons.chat_bubble,
-                            size: 24,
-                            color: Color.fromARGB(255, 134, 166, 226),
-                          );
-                        },
-                      ),
-                    ),
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(builder: (context) => Chat()),
-                      );
-                    },
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
       body: SafeArea(
-        child: _buildBody(),
+        // The bottom is the floating nav bar; leave room for it below.
+        bottom: false,
+        child: Column(
+          children: [
+            const _Header(),
+            Expanded(child: _buildBody()),
+            if (showDeckChrome) _buildActions(),
+            SizedBox(height: PatraNavBar.clearance(context)),
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildBody() {
-    if (isLoading || isLoadingMore) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Lottie.asset(
-              'assets/animations/Search.json',
-              width: 150,
-              height: 150,
-              fit: BoxFit.cover,
-            ),
-            SizedBox(height: 16),
-            Text(
-              'Finding amazing people...',
-              style: TextStyle(
-                color: Colors.pink.shade700,
-                fontSize: 16,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-            SizedBox(height: 8),
-            Text(
-              '✨ Discovering your perfect matches', // ML SERVICE DISABLED
-              style: TextStyle(
-                color: Colors.pink.shade400,
-                fontSize: 12,
-              ),
-            ),
-          ],
+    if (_isLoading) {
+      return const Padding(
+        padding: _deckPadding,
+        child: AppSkeletonGroup(
+          label: 'Finding people on campus',
+          child: AppSkeleton(borderRadius: AppRadius.xlAll),
         ),
       );
     }
 
-    if (error != null) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.error_outline, size: 64, color: Colors.red.shade400),
-            SizedBox(height: 16),
-            Text(
-              error!,
-              textAlign: TextAlign.center,
-              style: TextStyle(color: Colors.red.shade400, fontSize: 16),
-            ),
-            SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _loadUsers,
-              child: Text('Try Again'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.pink.shade700,
-                foregroundColor: Colors.white,
-              ),
-            ),
-          ],
-        ),
+    if (_error != null) {
+      return AppErrorState(
+        title: "Can't load profiles",
+        message: _error!,
+        onRetry: () => _loadUsers(),
       );
     }
 
-    // Always check for empty users list to prevent CardSwiper crash
-    if (users.isEmpty || users.length == 0) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(Icons.people_outline, size: 64, color: Colors.grey),
-            SizedBox(height: 16),
-            Text(
-              'You\'re all caught up',
-              style: TextStyle(fontSize: 18, color: Colors.grey),
-            ),
-            SizedBox(height: 8),
-            Text(
-              'Check back later for new people on campus.',
-              style: TextStyle(fontSize: 14, color: Colors.grey),
-            ),
-            SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _loadUsers,
-              child: Text('Refresh'),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.pink.shade700,
-                foregroundColor: Colors.white,
-              ),
-            ),
-          ],
-        ),
+    if (_users.isEmpty) {
+      return AppEmptyState(
+        icon: Icons.people_outline_rounded,
+        title: "You're all caught up",
+        message: "You've seen everyone on campus for now. New people join "
+            'every day, so check back soon.',
+        actionLabel:
+            widget.onExploreDiscover == null ? null : 'Explore Discover',
+        onAction: widget.onExploreDiscover,
+        secondaryActionLabel: 'Refresh',
+        onSecondaryAction: () => _loadUsers(),
       );
     }
 
-    return Container(
-      margin:
-          EdgeInsets.only(bottom: 80), // Reduced margin since no action buttons
-      child: Center(
-        child: Padding(
-          padding: EdgeInsets.all(12), // Reduced padding for larger cards
-          child: users.isNotEmpty && users.length > 0
-              ? CardSwiper(
-                  key: ValueKey(_deckVersion),
-                  controller: controller,
-                  cardsCount: users.length,
-                  numberOfCardsDisplayed: users.length < 3 ? users.length : 3,
-                  onSwipe: _onSwipe,
-                  onEnd: _onDeckEnd,
-                  cardBuilder:
-                      (context, index, horizontalThreshold, verticalThreshold) {
-                    return _buildUserCard(users[index], horizontalThreshold);
-                  },
-                  isLoop: false,
-                  // left = pass, right = like, up = super like
-                  allowedSwipeDirection: const AllowedSwipeDirection.only(
-                    left: true,
-                    right: true,
-                    up: true,
-                  ),
-                )
-              : Center(
-                  child: Text(
-                    'No profiles available',
-                    style: TextStyle(
-                      fontSize: 16,
-                      color: Colors.grey[600],
-                    ),
-                  ),
-                ),
-        ),
+    return CardSwiper(
+      key: ValueKey(_deckVersion),
+      controller: _controller,
+      cardsCount: _users.length,
+      numberOfCardsDisplayed: _users.length < 2 ? _users.length : 2,
+      padding: _deckPadding,
+      backCardOffset: const Offset(0, 14),
+      scale: 0.95,
+      isLoop: false,
+      onSwipe: _onSwipe,
+      onEnd: _onDeckEnd,
+      // left = pass, right = like, up = super like
+      allowedSwipeDirection: const AllowedSwipeDirection.only(
+        left: true,
+        right: true,
+        up: true,
+      ),
+      cardBuilder: (context, index, horizontalPercent, verticalPercent) {
+        final user = _users[index];
+        return SwipeCard(
+          key: ValueKey(user.uid),
+          user: user,
+          boosted: _discoveryService.isBoosted(user.uid),
+          isFront: index == _topIndex,
+          horizontalPercent: horizontalPercent,
+          verticalPercent: verticalPercent,
+          onOpenProfile: () => _showUserProfile(user),
+          onRemoved: () => _removeTopCard(user),
+        );
+      },
+    );
+  }
+
+  static const EdgeInsets _deckPadding =
+      EdgeInsets.fromLTRB(AppSpacing.md, AppSpacing.xs, AppSpacing.md, 18);
+
+  Widget _buildActions() {
+    final patra = context.patra;
+    final enabled = _hasCard;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          AppCircleButton(
+            icon: Icons.close_rounded,
+            tooltip: 'Pass',
+            color: patra.pass,
+            size: 64,
+            onPressed:
+                enabled ? () => _swipe(CardSwiperDirection.left) : null,
+          ),
+          const SizedBox(width: AppSpacing.xl),
+          AppCircleButton(
+            icon: Icons.star_rounded,
+            tooltip: 'Super like',
+            color: patra.superLike,
+            size: 52,
+            onPressed: enabled ? () => _swipe(CardSwiperDirection.top) : null,
+          ),
+          const SizedBox(width: AppSpacing.xl),
+          AppCircleButton(
+            icon: Icons.favorite_rounded,
+            tooltip: 'Like',
+            color: patra.like,
+            size: 64,
+            onPressed:
+                enabled ? () => _swipe(CardSwiperDirection.right) : null,
+          ),
+        ],
       ),
     );
   }
+}
 
-  void _showUserProfile(UserModel.User user) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => ProfileModal(user: user),
-    );
-  }
+class _Header extends StatelessWidget {
+  const _Header();
 
-  Widget _buildUserCard(UserModel.User user, int swipeThreshold) {
-    double swipeProgress = swipeThreshold / 100.0; // Convert to progress value
-    return Card(
-      elevation: 8,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
-        child: GestureDetector(
-          onTap: () => _showUserProfile(user),
-          child: Stack(
-            children: [
-              // Background image
-              Container(
-                width: double.infinity,
-                height: double.infinity,
-                decoration: BoxDecoration(
-                  image: DecorationImage(
-                    image: user.primaryPhotoUrl.isNotEmpty
-                        ? NetworkImage(user.primaryPhotoUrl)
-                        : const AssetImage('assets/Patra_logo.png')
-                            as ImageProvider,
-                    fit: user.primaryPhotoUrl.isNotEmpty
-                        ? BoxFit.cover
-                        : BoxFit.contain,
-                    onError: (_, __) {},
-                  ),
-                ),
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.screen,
+        AppSpacing.md,
+        AppSpacing.screen,
+        AppSpacing.sm,
+      ),
+      child: Row(
+        children: [
+          ExcludeSemantics(
+            child: Image.asset(
+              'assets/Patra_logo.png',
+              width: 32,
+              height: 32,
+              fit: BoxFit.contain,
+              errorBuilder: (context, error, stackTrace) => Icon(
+                Icons.favorite_rounded,
+                size: 32,
+                color: context.colors.primary,
               ),
-
-              // Swipe indicator overlay
-              if (swipeProgress.abs() > 0.1)
-                Container(
-                  width: double.infinity,
-                  height: double.infinity,
-                  color: swipeProgress > 0
-                      ? Colors.green.withOpacity(0.3)
-                      : Colors.red.withOpacity(0.3),
-                  child: Center(
-                    child: Icon(
-                      swipeProgress > 0 ? Icons.favorite : Icons.close,
-                      size: 100,
-                      color: Colors.white,
-                    ),
-                  ),
-                ),
-
-              if (_discoveryService.isBoosted(user.uid))
-                Positioned(
-                  top: 16,
-                  left: 16,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFFFB300),
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.bolt_rounded, size: 16, color: Colors.white),
-                        SizedBox(width: 4),
-                        Text(
-                          'Boosted',
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-              // Gradient overlay for text readability
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [
-                        Colors.black.withOpacity(0.8),
-                        Colors.transparent,
-                      ],
-                      begin: Alignment.bottomCenter,
-                      end: Alignment.topCenter,
-                    ),
-                  ),
-                  padding: EdgeInsets.all(20),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Name and age
-                      Text(
-                        user.ageLabel.isNotEmpty
-                            ? '${TextUtils.formatUsername(user.username)}, ${user.ageLabel}'
-                            : TextUtils.formatUsername(user.username),
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 28,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-
-                      SizedBox(height: 8),
-
-                      // Gender and location
-                      if (user.gender != null || user.location != null)
-                        Row(
-                          children: [
-                            if (user.gender != null) ...[
-                              Icon(Icons.person, color: Colors.white, size: 18),
-                              SizedBox(width: 4),
-                              Text(
-                                user.gender!,
-                                style: TextStyle(
-                                    color: Colors.white, fontSize: 16),
-                              ),
-                            ],
-                            if (user.gender != null && user.location != null)
-                              SizedBox(width: 16),
-                            if (user.location != null) ...[
-                              Icon(Icons.location_on,
-                                  color: Colors.white, size: 18),
-                              SizedBox(width: 4),
-                              Expanded(
-                                child: Text(
-                                  user.location!,
-                                  style: TextStyle(
-                                      color: Colors.white, fontSize: 16),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-
-                      // Bio
-                      if (user.bio != null && user.bio!.isNotEmpty) ...[
-                        SizedBox(height: 8),
-                        Text(
-                          user.bio!,
-                          style: TextStyle(
-                            color: Colors.white,
-                            fontSize: 14,
-                          ),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-
-                      // Interests
-                      if (user.interests != null &&
-                          user.interests!.isNotEmpty) ...[
-                        SizedBox(height: 12),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: user.interests!.take(3).map((interest) {
-                            return Container(
-                              padding: EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 4),
-                              decoration: BoxDecoration(
-                                color: Colors.white.withOpacity(0.2),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                    color: Colors.white.withOpacity(0.3)),
-                              ),
-                              child: Text(
-                                interest,
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                      ],
-
-                      // Tap hint
-                      SizedBox(height: 12),
-                      Center(
-                        child: Text(
-                          'Tap to view full profile',
-                          style: TextStyle(
-                            color: Colors.white70,
-                            fontSize: 12,
-                            fontStyle: FontStyle.italic,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
+          const SizedBox(width: AppSpacing.sm),
+          Semantics(
+            header: true,
+            child: Text('Patra', style: context.text.displaySmall),
+          ),
+        ],
       ),
     );
   }

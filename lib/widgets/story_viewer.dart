@@ -1,413 +1,557 @@
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
+
 import '../models/story_map.dart';
+import '../pages/profile_modal.dart';
 import '../services/story_service.dart';
+import '../theme/theme.dart';
 import '../utils/text_utils.dart';
+import 'story_glass.dart';
+import 'ui/ui.dart';
 import 'user_avatar.dart';
 
+/// Full-screen viewer for one person's stories, oldest first.
+///
+/// - Tap the right side (or anywhere but the left third) for the next
+///   story, the left third for the previous one. Hold to pause. Swipe down
+///   to close.
+/// - The timer waits for each photo to load, and pauses while a sheet or
+///   dialog is open.
+/// - With a screen reader on, stories don't advance by themselves; "Next
+///   story" and "Previous story" are offered as actions.
+/// - Your own stories show who has seen them and can be deleted. Someone
+///   else's show their profile, Report and Block.
 class StoryViewer extends StatefulWidget {
   final List<UserStory> stories;
   final int initialStoryIndex;
 
+  /// The signed-in user. Defaults to the Firebase user; tests pass one.
+  final String? viewerId;
+
+  /// Runs after the author was blocked from here (the viewer has closed).
+  final VoidCallback? onAuthorRemoved;
+
+  /// Deletes one of your stories. Defaults to [StoryService.deleteStory].
+  final Future<bool> Function(UserStory story)? deleteStory;
+
+  /// Records that a story was watched. Defaults to
+  /// [StoryService.markStoryAsViewed].
+  final void Function(String storyId)? markViewed;
+
+  final Duration storyDuration;
+
   const StoryViewer({
-    Key? key,
+    super.key,
     required this.stories,
     this.initialStoryIndex = 0,
-  }) : super(key: key);
+    this.viewerId,
+    this.onAuthorRemoved,
+    this.deleteStory,
+    this.markViewed,
+    this.storyDuration = const Duration(seconds: 5),
+  });
 
   @override
   State<StoryViewer> createState() => _StoryViewerState();
 }
 
 class _StoryViewerState extends State<StoryViewer>
-    with TickerProviderStateMixin {
-  late PageController _pageController;
-  late AnimationController _progressController;
-  late AnimationController _fadeController;
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _progress;
+  late List<UserStory> _stories;
+  late int _index;
+  late final String? _viewerId;
 
-  int _currentStoryIndex = 0;
-  bool _isPaused = false;
-  bool _isClosing = false;
+  bool _holding = false;
+  int _overlays = 0; // open sheets and dialogs
+  bool _imageReady = false;
+  bool _closing = false;
+  bool _deleting = false;
+
+  UserStory get _story => _stories[_index];
+  bool get _isOwner => _viewerId != null && _viewerId == _story.userId;
+  String get _name => TextUtils.formatUsername(_story.username);
+
+  bool get _autoAdvance => !MediaQuery.accessibleNavigationOf(context);
 
   @override
   void initState() {
     super.initState();
-    _currentStoryIndex = widget.initialStoryIndex;
-    _pageController = PageController(initialPage: _currentStoryIndex);
-
-    _progressController = AnimationController(
-      duration: const Duration(seconds: 5), // 5 seconds per story
-      vsync: this,
-    );
-    // A status listener (instead of forward().then) keeps auto-advance
-    // working after a pause/resume.
-    _progressController.addStatusListener((status) {
-      if (status == AnimationStatus.completed && !_isPaused && mounted) {
-        _nextStory();
-      }
-    });
-
-    _fadeController = AnimationController(
-      duration: const Duration(milliseconds: 300),
-      vsync: this,
-    );
-
-    _startStoryProgress();
-    _fadeController.forward();
-  }
-
-  void _startStoryProgress() {
-    _progressController.reset();
-    _progressController.forward();
-    if (_currentStoryIndex < widget.stories.length) {
-      StoryService.markStoryAsViewed(widget.stories[_currentStoryIndex].id);
-    }
-  }
-
-  void _nextStory() {
-    if (_currentStoryIndex < widget.stories.length - 1) {
-      setState(() {
-        _currentStoryIndex++;
+    _viewerId = widget.viewerId ?? _currentUid();
+    _stories = List.of(widget.stories);
+    _index = widget.initialStoryIndex.clamp(0, _stories.length - 1);
+    _progress = AnimationController(vsync: this, duration: widget.storyDuration)
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed) _next();
       });
-      _pageController.nextPage(
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
-      _startStoryProgress();
-    } else {
-      _closeViewer();
+    _onStoryShown();
+  }
+
+  static String? _currentUid() {
+    try {
+      return FirebaseAuth.instance.currentUser?.uid;
+    } catch (_) {
+      return null; // Firebase not set up (tests)
     }
   }
 
-  void _previousStory() {
-    if (_currentStoryIndex > 0) {
-      setState(() {
-        _currentStoryIndex--;
-      });
-      _pageController.previousPage(
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOut,
-      );
-      _startStoryProgress();
-    }
-  }
-
-  void _pauseStory() {
-    setState(() {
-      _isPaused = true;
-    });
-    _progressController.stop();
-  }
-
-  void _resumeStory() {
-    setState(() {
-      _isPaused = false;
-    });
-    _progressController.forward();
-  }
-
-  void _closeViewer() {
-    if (_isClosing) return; // auto-advance and a tap can race
-    _isClosing = true;
-    _progressController.stop();
-    HapticFeedback.lightImpact();
-    _fadeController.reverse().then((_) {
-      if (mounted) Navigator.of(context).pop();
-    });
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _precacheNext();
   }
 
   @override
   void dispose() {
-    _pageController.dispose();
-    _progressController.dispose();
-    _fadeController.dispose();
+    _progress.dispose();
     super.dispose();
   }
 
+  // ------------------------------------------------------------- playback
+
+  void _onStoryShown() {
+    _progress.value = 0;
+    _imageReady = false;
+    final story = _story;
+    if (!_isOwner && !story.isViewed) {
+      (widget.markViewed ?? StoryService.markStoryAsViewed)(story.id);
+    }
+  }
+
+  void _precacheNext() {
+    if (_index + 1 >= _stories.length) return;
+    final url = _stories[_index + 1].storyImage;
+    if (url.isNotEmpty) {
+      precacheImage(NetworkImage(url), context, onError: (_, __) {});
+    }
+  }
+
+  /// Runs the timer only when the photo is up and nothing is in the way.
+  void _syncTimer() {
+    final run =
+        _imageReady && !_holding && _overlays == 0 && !_closing && _autoAdvance;
+    if (run) {
+      if (!_progress.isAnimating) _progress.forward();
+    } else {
+      _progress.stop();
+    }
+  }
+
+  void _onImageReady(int index) {
+    if (index != _index || _imageReady) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || index != _index) return;
+      _imageReady = true;
+      _syncTimer();
+    });
+  }
+
+  void _goTo(int index) {
+    if (index < 0) {
+      // Restart the first story rather than closing.
+      _progress.value = 0;
+      _syncTimer();
+      return;
+    }
+    if (index >= _stories.length) {
+      _close();
+      return;
+    }
+    setState(() => _index = index);
+    _onStoryShown();
+    _precacheNext();
+  }
+
+  void _next() => _goTo(_index + 1);
+  void _previous() => _goTo(_index - 1);
+
+  void _setHolding(bool holding) {
+    if (_holding == holding) return;
+    setState(() => _holding = holding);
+    _syncTimer();
+  }
+
+  void _close() {
+    if (_closing) return;
+    _closing = true;
+    _progress.stop();
+    HapticFeedback.lightImpact();
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  /// Pauses while [open] shows a sheet or dialog.
+  Future<T> _paused<T>(Future<T> Function() open) async {
+    _overlays++;
+    _syncTimer();
+    try {
+      return await open();
+    } finally {
+      _overlays--;
+      if (mounted) _syncTimer();
+    }
+  }
+
+  // -------------------------------------------------------------- actions
+
+  Future<void> _openProfile() async {
+    if (_isOwner) return;
+    await _paused(() => ProfileModal.showForUserId(
+          context,
+          _story.userId,
+          onRemoved: () {
+            _close();
+            widget.onAuthorRemoved?.call();
+          },
+        ));
+  }
+
+  Future<void> _showOptions() async {
+    final story = _story;
+    final action = await _paused(() => showModalBottomSheet<String>(
+          context: context,
+          showDragHandle: true,
+          builder: (context) {
+            final error = context.colors.error;
+            return SafeArea(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: _isOwner
+                    ? [
+                        ListTile(
+                          leading:
+                              Icon(Icons.delete_outline_rounded, color: error),
+                          title: Text('Delete this story',
+                              style: TextStyle(color: error)),
+                          onTap: () => Navigator.pop(context, 'delete'),
+                        ),
+                      ]
+                    : [
+                        ListTile(
+                          leading: const Icon(Icons.person_outline_rounded),
+                          title: Text('View $_name\'s profile'),
+                          onTap: () => Navigator.pop(context, 'profile'),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.flag_outlined),
+                          title: Text('Report $_name'),
+                          onTap: () => Navigator.pop(context, 'report'),
+                        ),
+                        ListTile(
+                          leading: Icon(Icons.block_rounded, color: error),
+                          title: Text('Block $_name',
+                              style: TextStyle(color: error)),
+                          onTap: () => Navigator.pop(context, 'block'),
+                        ),
+                      ],
+              ),
+            );
+          },
+        ));
+    if (!mounted || action == null) return;
+
+    switch (action) {
+      case 'profile':
+        await _openProfile();
+      case 'delete':
+        await _delete(story);
+      case 'report' || 'block':
+        final removed = await _paused(() => action == 'report'
+            ? SafetyActions.report(context,
+                userId: story.userId, userName: _name)
+            : SafetyActions.block(context,
+                userId: story.userId, userName: _name));
+        if (removed && mounted) {
+          _close();
+          widget.onAuthorRemoved?.call();
+        }
+    }
+  }
+
+  Future<void> _delete(UserStory story) async {
+    final confirmed = await _paused(() => showAppConfirmDialog(
+          context,
+          title: 'Delete this story?',
+          message: 'It will be removed for everyone straight away.',
+          confirmLabel: 'Delete',
+          destructive: true,
+        ));
+    if (!confirmed || !mounted) return;
+
+    setState(() => _deleting = true);
+    final delete = widget.deleteStory ??
+        (UserStory s) => StoryService.deleteStory(s.id, s.userId);
+    final ok = await _paused(() => delete(story));
+    if (!mounted) return;
+    setState(() => _deleting = false);
+
+    if (!ok) {
+      AppSnackbar.error(context, 'Couldn\'t delete the story. Try again.');
+      return;
+    }
+    AppSnackbar.show(context, 'Story deleted');
+    final remaining = [..._stories]..removeWhere((s) => s.id == story.id);
+    if (remaining.isEmpty) {
+      _close();
+      return;
+    }
+    setState(() {
+      _stories = remaining;
+      _index = _index.clamp(0, remaining.length - 1);
+    });
+    _onStoryShown();
+  }
+
+  // ---------------------------------------------------------------- build
+
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: Colors.black,
-      body: FadeTransition(
-        opacity: _fadeController,
-        child: GestureDetector(
-          onTapDown: (details) {
-            final double screenWidth = MediaQuery.of(context).size.width;
-            if (details.globalPosition.dx < screenWidth / 3) {
-              // Left third - previous story
-              _previousStory();
-            } else if (details.globalPosition.dx > screenWidth * 2 / 3) {
-              // Right third - next story
-              _nextStory();
-            } else {
-              // Middle third - pause/resume
-              if (_isPaused) {
-                _resumeStory();
-              } else {
-                _pauseStory();
-              }
-            }
-          },
-          child: Stack(
-            children: [
-              // Story content
-              PageView.builder(
-                controller: _pageController,
-                itemCount: widget.stories.length,
-                onPageChanged: (index) {
-                  setState(() {
-                    _currentStoryIndex = index;
-                  });
-                  _startStoryProgress();
+    final story = _story;
+    final width = MediaQuery.sizeOf(context).width;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
+        backgroundColor: Colors.black,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            // Photo + gestures. Controls drawn later sit on top and win.
+            Semantics(
+              label: _storyLabel(story),
+              customSemanticsActions: {
+                const CustomSemanticsAction(label: 'Next story'): _next,
+                if (_index > 0)
+                  const CustomSemanticsAction(label: 'Previous story'):
+                      _previous,
+              },
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: (d) =>
+                    d.globalPosition.dx < width / 3 ? _previous() : _next(),
+                onLongPressStart: (_) => _setHolding(true),
+                onLongPressEnd: (_) => _setHolding(false),
+                onLongPressCancel: () => _setHolding(false),
+                onVerticalDragEnd: (d) {
+                  if ((d.primaryVelocity ?? 0) > 300) _close();
                 },
-                itemBuilder: (context, index) {
-                  final story = widget.stories[index];
-                  return _buildStoryContent(story);
-                },
-              ),
-
-              // Progress indicators
-              _buildProgressIndicators(),
-
-              // Top overlay with user info and close button
-              _buildTopOverlay(),
-
-              // Bottom overlay with story text and location
-              _buildBottomOverlay(),
-
-              // Pause indicator
-              if (_isPaused) _buildPauseIndicator(),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildStoryContent(UserStory story) {
-    return Container(
-      width: double.infinity,
-      height: double.infinity,
-      decoration: BoxDecoration(
-        image: DecorationImage(
-          image: NetworkImage(story.storyImage),
-          fit: BoxFit.cover,
-        ),
-      ),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.black.withValues(alpha: 0.3),
-              Colors.transparent,
-              Colors.transparent,
-              Colors.black.withValues(alpha: 0.6),
-            ],
-            stops: [0.0, 0.3, 0.7, 1.0],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildProgressIndicators() {
-    return Positioned(
-      top: 50,
-      left: 16,
-      right: 16,
-      child: Row(
-        children: List.generate(widget.stories.length, (index) {
-          return Expanded(
-            child: Container(
-              height: 3,
-              margin: EdgeInsets.symmetric(horizontal: 1),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.3),
-                borderRadius: BorderRadius.circular(1.5),
-              ),
-              child: AnimatedBuilder(
-                animation: _progressController,
-                builder: (context, child) {
-                  double progress = 0.0;
-                  if (index < _currentStoryIndex) {
-                    progress = 1.0;
-                  } else if (index == _currentStoryIndex) {
-                    progress = _progressController.value;
-                  }
-
-                  return LinearProgressIndicator(
-                    value: progress,
-                    backgroundColor: Colors.transparent,
-                    valueColor: AlwaysStoppedAnimation<Color>(Colors.white),
-                  );
-                },
+                child: _StoryPhoto(
+                  key: ValueKey(story.id),
+                  url: story.storyImage,
+                  onReady: () => _onImageReady(_index),
+                ),
               ),
             ),
-          );
-        }),
+            const IgnorePointer(child: _Scrims()),
+            SafeArea(
+              child: Column(
+                children: [
+                  _buildTopBar(story),
+                  const Spacer(),
+                  IgnorePointer(child: _buildCaption(story)),
+                  if (_isOwner) _buildSeenBy(story),
+                ],
+              ),
+            ),
+            if (_holding)
+              const IgnorePointer(
+                child: Center(
+                  child: Icon(Icons.pause_rounded,
+                      color: Colors.white70, size: 56),
+                ),
+              ),
+          ],
+        ),
       ),
     );
   }
 
-  Widget _buildTopOverlay() {
-    final story = widget.stories[_currentStoryIndex];
+  String _storyLabel(UserStory story) {
+    final parts = [
+      'Story ${_index + 1} of ${_stories.length} by '
+          '${_isOwner ? 'you' : _name}',
+      _timeAgo(story.timestamp),
+      if ((story.storyText ?? '').trim().isNotEmpty) story.storyText!.trim(),
+      if (story.location.locationName.isNotEmpty)
+        'at ${story.location.locationName}',
+    ];
+    return parts.join('. ');
+  }
 
-    return Positioned(
-      top: 70,
-      left: 16,
-      right: 16,
-      child: Row(
+  Widget _buildTopBar(UserStory story) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.sm, AppSpacing.sm, AppSpacing.xs, 0),
+      child: Column(
         children: [
-          // User avatar
-          UserAvatar(photoUrl: story.userPhoto, radius: 20),
-          SizedBox(width: 12),
-
-          // User info
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  TextUtils.formatUsername(story.username),
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    shadows: [
-                      Shadow(
-                        color: Colors.black54,
-                        blurRadius: 4,
+          ExcludeSemantics(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+              child: Row(
+                children: [
+                  for (var i = 0; i < _stories.length; i++)
+                    Expanded(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 1.5),
+                        child: ClipRRect(
+                          borderRadius: AppRadius.pillAll,
+                          child: AnimatedBuilder(
+                            animation: _progress,
+                            builder: (context, _) => LinearProgressIndicator(
+                              minHeight: 3,
+                              value: i < _index
+                                  ? 1
+                                  : i == _index
+                                      ? _progress.value
+                                      : 0,
+                              backgroundColor:
+                                  Colors.white.withValues(alpha: 0.35),
+                              valueColor:
+                                  const AlwaysStoppedAnimation(Colors.white),
+                            ),
+                          ),
+                        ),
                       ),
-                    ],
-                  ),
-                ),
-                Text(
-                  _getTimeAgo(story.timestamp),
-                  style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                    shadows: [
-                      Shadow(
-                        color: Colors.black54,
-                        blurRadius: 2,
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+                    ),
+                ],
+              ),
             ),
           ),
-
-          // Close button
-          GestureDetector(
-            onTap: _closeViewer,
-            child: Container(
-              padding: EdgeInsets.all(8),
-              decoration: BoxDecoration(
-                color: Colors.black.withValues(alpha: 0.5),
-                shape: BoxShape.circle,
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  button: !_isOwner,
+                  label: _isOwner
+                      ? 'Your story, ${_timeAgo(story.timestamp)}'
+                      : '$_name, ${_timeAgo(story.timestamp)}. '
+                          'Opens their profile',
+                  excludeSemantics: true,
+                  child: InkWell(
+                    onTap: _isOwner ? null : _openProfile,
+                    borderRadius: AppRadius.pillAll,
+                    child: Padding(
+                      padding: const EdgeInsets.all(AppSpacing.xs),
+                      child: Row(
+                        children: [
+                          UserAvatar(photoUrl: story.userPhoto, radius: 18),
+                          const SizedBox(width: AppSpacing.sm),
+                          Flexible(
+                            child: Text(
+                              _isOwner ? 'Your story' : _name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: context.text.titleSmall?.copyWith(
+                                color: Colors.white,
+                                shadows: _textShadow,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Text(
+                            _timeAgo(story.timestamp),
+                            style: context.text.bodySmall?.copyWith(
+                              color: Colors.white70,
+                              shadows: _textShadow,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
               ),
-              child: Icon(
-                Icons.close,
-                color: Colors.white,
-                size: 24,
+              _deleting
+                  ? const SizedBox.square(
+                      dimension: AppSizes.minTapTarget,
+                      child: Center(
+                        child: SizedBox.square(
+                          dimension: 20,
+                          child: CircularProgressIndicator(
+                              strokeWidth: 2, color: Colors.white),
+                        ),
+                      ),
+                    )
+                  : IconButton(
+                      tooltip: _isOwner ? 'Story options' : 'More options',
+                      onPressed: _showOptions,
+                      icon: const Icon(Icons.more_horiz_rounded,
+                          color: Colors.white),
+                    ),
+              IconButton(
+                tooltip: 'Close',
+                onPressed: _close,
+                icon: const Icon(Icons.close_rounded, color: Colors.white),
               ),
-            ),
+            ],
           ),
         ],
       ),
     );
   }
 
-  Widget _buildBottomOverlay() {
-    final story = widget.stories[_currentStoryIndex];
-
-    return Positioned(
-      bottom: 0,
-      left: 0,
-      right: 0,
-      child: Container(
-        padding: EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.transparent,
-              Colors.black.withValues(alpha: 0.8),
-            ],
-          ),
-        ),
+  Widget _buildCaption(UserStory story) {
+    final text = (story.storyText ?? '').trim();
+    final place = story.location.locationName;
+    if (text.isEmpty && place.isEmpty) return const SizedBox.shrink();
+    return ExcludeSemantics(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+            AppSpacing.screen, 0, AppSpacing.screen, AppSpacing.lg),
         child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Story text
-            if (story.storyText != null)
-              Container(
-                margin: EdgeInsets.only(bottom: 12),
-                child: Text(
-                  story.storyText!,
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w500,
-                    shadows: [
-                      Shadow(
-                        color: Colors.black54,
-                        blurRadius: 2,
-                      ),
-                    ],
-                  ),
-                ),
+            if (text.isNotEmpty)
+              Text(
+                text,
+                style: context.text.bodyLarge
+                    ?.copyWith(color: Colors.white, shadows: _textShadow),
               ),
-
-            // Location info
-            if (story.location.locationName.isNotEmpty)
-            Row(
-              children: [
-                Icon(
-                  Icons.location_pin,
-                  color: Colors.yellow,
-                  size: 18,
-                ),
-                SizedBox(width: 6),
-                Expanded(
-                  child: Text(
-                    story.location.locationName,
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 14,
-                      shadows: [
-                        Shadow(
-                          color: Colors.black54,
-                          blurRadius: 2,
-                        ),
-                      ],
+            if (place.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Row(
+                children: [
+                  const Icon(Icons.location_on_rounded,
+                      color: Colors.white, size: 16),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      place,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.text.bodySmall?.copyWith(
+                          color: Colors.white70, shadows: _textShadow),
                     ),
                   ),
-                ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
 
-                // Story count indicator
-                Container(
-                  padding: EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.2),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Text(
-                    '${_currentStoryIndex + 1}/${widget.stories.length}',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
+  Widget _buildSeenBy(UserStory story) {
+    final count = story.viewedBy.where((id) => id != _viewerId).length;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+      child: GlassPill(
+        padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.lg, vertical: AppSpacing.sm),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.visibility_outlined,
+                color: Colors.white, size: 18),
+            const SizedBox(width: AppSpacing.sm),
+            Text(
+              count == 0
+                  ? 'No views yet'
+                  : 'Seen by $count ${count == 1 ? 'person' : 'people'}',
+              style: context.text.labelMedium?.copyWith(color: Colors.white),
             ),
           ],
         ),
@@ -415,34 +559,97 @@ class _StoryViewerState extends State<StoryViewer>
     );
   }
 
-  Widget _buildPauseIndicator() {
-    return Center(
-      child: Container(
-        padding: EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.7),
-          shape: BoxShape.circle,
-        ),
-        child: Icon(
-          Icons.pause,
-          color: Colors.white,
-          size: 40,
+  static const _textShadow = [Shadow(color: Colors.black54, blurRadius: 4)];
+
+  static String _timeAgo(DateTime time) {
+    final d = DateTime.now().difference(time);
+    if (d.inMinutes < 1) return 'just now';
+    if (d.inMinutes < 60) return '${d.inMinutes}m ago';
+    if (d.inHours < 24) return '${d.inHours}h ago';
+    return '${d.inDays}d ago';
+  }
+}
+
+/// The story photo. Calls [onReady] once a frame (or the error fallback)
+/// is on screen, so the timer doesn't run while it loads.
+class _StoryPhoto extends StatelessWidget {
+  final String url;
+  final VoidCallback onReady;
+
+  const _StoryPhoto({super.key, required this.url, required this.onReady});
+
+  @override
+  Widget build(BuildContext context) {
+    if (url.isEmpty) {
+      onReady();
+      return const _PhotoError();
+    }
+    return Image.network(
+      url,
+      fit: BoxFit.cover,
+      gaplessPlayback: true,
+      frameBuilder: (context, child, frame, sync) {
+        if (frame == null) {
+          return const Center(
+            child: SizedBox.square(
+              dimension: 28,
+              child: CircularProgressIndicator(
+                  strokeWidth: 2.5, color: Colors.white70),
+            ),
+          );
+        }
+        onReady();
+        return child;
+      },
+      errorBuilder: (_, __, ___) {
+        onReady();
+        return const _PhotoError();
+      },
+    );
+  }
+}
+
+class _PhotoError extends StatelessWidget {
+  const _PhotoError();
+
+  @override
+  Widget build(BuildContext context) {
+    return const ColoredBox(
+      color: storyCanvas,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.broken_image_outlined, color: Colors.white54, size: 48),
+            SizedBox(height: AppSpacing.sm),
+            Text('This story couldn\'t load',
+                style: TextStyle(color: Colors.white70)),
+          ],
         ),
       ),
     );
   }
+}
 
-  String _getTimeAgo(DateTime timestamp) {
-    final Duration difference = DateTime.now().difference(timestamp);
+class _Scrims extends StatelessWidget {
+  const _Scrims();
 
-    if (difference.inMinutes < 1) {
-      return 'Just now';
-    } else if (difference.inMinutes < 60) {
-      return '${difference.inMinutes}m ago';
-    } else if (difference.inHours < 24) {
-      return '${difference.inHours}h ago';
-    } else {
-      return '${difference.inDays}d ago';
-    }
+  @override
+  Widget build(BuildContext context) {
+    return const DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color(0x80000000),
+            Colors.transparent,
+            Colors.transparent,
+            Color(0x99000000),
+          ],
+          stops: [0, 0.22, 0.65, 1],
+        ),
+      ),
+    );
   }
 }

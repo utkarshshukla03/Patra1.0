@@ -1,6 +1,9 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+
+import '../theme/theme.dart';
+import 'ui/ui.dart';
 import '../pages/auth/loginPage.dart';
 import '../pages/auth/multiStepSignUpFlow.dart';
 import '../pages/auth/verifyEmailPage.dart';
@@ -108,9 +111,31 @@ class _SplashScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(
-      backgroundColor: Colors.white,
-      body: Center(child: CircularProgressIndicator(color: Colors.pink)),
+    return Scaffold(
+      body: Center(
+        child: Semantics(
+          label: 'Loading Patra',
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ExcludeSemantics(
+                child: Text(
+                  'Patra',
+                  style: context.text.displaySmall?.copyWith(
+                    fontSize: 48,
+                    color: context.colors.primary,
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xl),
+              const SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(strokeWidth: 2.5),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -124,24 +149,15 @@ class _ErrorScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.wifi_off, size: 48, color: Colors.grey.shade400),
-              const SizedBox(height: 16),
-              Text(message, textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              ElevatedButton(onPressed: onRetry, child: const Text('Try again')),
-              TextButton(
-                onPressed: () => FirebaseAuth.instance.signOut(),
-                child: const Text('Sign out'),
-              ),
-            ],
-          ),
+      body: SafeArea(
+        child: AppEmptyState(
+          icon: Icons.wifi_off_rounded,
+          title: message,
+          message: 'Check your connection and try again.',
+          actionLabel: 'Try again',
+          onAction: onRetry,
+          secondaryActionLabel: 'Sign out',
+          onSecondaryAction: () => FirebaseAuth.instance.signOut(),
         ),
       ),
     );

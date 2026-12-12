@@ -14,12 +14,11 @@ import 'package:image_picker/image_picker.dart';
 import '../models/user.dart' as UserModel;
 import '../resources/auth_method.dart';
 import '../services/story_service.dart';
-import '../widgets/glassmorphism_loading_dialog.dart';
+import '../theme/theme.dart';
 import '../widgets/story_glass.dart';
+import '../widgets/ui/ui.dart';
 import 'story_camera_page.dart';
 
-const _brandPurple = storyPurple;
-const _brandBlue = storyBlue;
 const _brandGradient = storyGradient;
 
 // Where the delete target sits, measured from the bottom of the canvas.
@@ -86,12 +85,23 @@ class _StoryEditPageState extends State<StoryEditPage> {
   static const List<Color> _textColors = [
     Colors.white,
     Colors.black,
-    _brandPurple,
-    _brandBlue,
+    Color(0xFF6C5CE7),
+    Color(0xFF74B9FF),
     Color(0xFF00B894),
     Color(0xFFFFB300),
     Color(0xFFFF7675),
     Color(0xFFE91E63),
+  ];
+
+  static const List<String> _textColorNames = [
+    'White',
+    'Black',
+    'Purple',
+    'Blue',
+    'Green',
+    'Amber',
+    'Coral',
+    'Pink',
   ];
 
   static const List<String> _stickerEmojis = [
@@ -246,35 +256,14 @@ class _StoryEditPageState extends State<StoryEditPage> {
 
   Future<bool> _confirmDiscard() async {
     if (!_hasEdits) return true;
-    final discard = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        backgroundColor: const Color(0xFF1A1A2E),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-        title: const Text(
-          'Discard edits?',
-          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
-        ),
-        content: const Text(
-          'Your text, stickers and location will be lost.',
-          style: TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Keep editing',
-                style: TextStyle(color: Colors.white)),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Discard',
-                style: TextStyle(
-                    color: Color(0xFFFF7675), fontWeight: FontWeight.w700)),
-          ),
-        ],
-      ),
+    return showAppConfirmDialog(
+      context,
+      title: 'Discard edits?',
+      message: 'Your text, stickers, drawing and location will be lost.',
+      confirmLabel: 'Discard',
+      cancelLabel: 'Keep editing',
+      destructive: true,
     );
-    return discard ?? false;
   }
 
   /// The camera page replaced itself with this one, so go back to a fresh
@@ -287,6 +276,7 @@ class _StoryEditPageState extends State<StoryEditPage> {
   }
 
   Future<void> _close() async {
+    if (_isUploading) return;
     if (!await _confirmDiscard() || !mounted) return;
     Navigator.of(context).pop();
   }
@@ -328,7 +318,7 @@ class _StoryEditPageState extends State<StoryEditPage> {
           filter: ui.ImageFilter.blur(sigmaX: 24, sigmaY: 24),
           child: Container(
             height: MediaQuery.sizeOf(sheetContext).height * 0.5,
-            color: const Color(0xFF1A1A2E).withValues(alpha: 0.86),
+            color: storyCanvas.withValues(alpha: 0.88),
             child: SafeArea(
               top: false,
               child: Column(
@@ -476,9 +466,9 @@ class _StoryEditPageState extends State<StoryEditPage> {
     }
     if (_isFetchingLocation) return;
 
-    final messenger = ScaffoldMessenger.of(context);
-    void warn(String message) =>
-        messenger.showSnackBar(SnackBar(content: Text(message)));
+    void warn(String message) {
+      if (mounted) AppSnackbar.show(context, message);
+    }
 
     setState(() => _isFetchingLocation = true);
     try {
@@ -547,44 +537,21 @@ class _StoryEditPageState extends State<StoryEditPage> {
     if (_isUploading) return;
     if (_isTextMode) _closeTextEditor();
 
-    final messenger = ScaffoldMessenger.of(context);
+    // Still mounted after this page closes, for the "shared" message.
     final navigator = Navigator.of(context);
-    final dialogNavigator = Navigator.of(context, rootNavigator: true);
 
     if (auth.FirebaseAuth.instance.currentUser == null) {
-      messenger.showSnackBar(
-        const SnackBar(content: Text('User not authenticated')),
-      );
+      AppSnackbar.error(context, 'You\'re signed out. Log in and try again.');
       return;
     }
 
     setState(() => _isUploading = true);
 
-    final XFile storyImage;
     try {
       // Let the closed text editor repaint before flattening the canvas.
       await WidgetsBinding.instance.endOfFrame;
-      storyImage = await _storyImageForUpload();
-    } catch (e) {
-      debugPrint('Error rendering story: $e');
-      if (mounted) setState(() => _isUploading = false);
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Could not prepare your story. Please try again.'),
-          backgroundColor: Colors.red,
-        ),
-      );
-      return;
-    }
-    if (!mounted) return;
+      final storyImage = await _storyImageForUpload();
 
-    showDialog(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => const GlassmorphismLoadingDialog(),
-    );
-
-    try {
       final currentUserData = await AuthMethods().getUserProfile();
       if (currentUserData == null) {
         throw Exception('Failed to get user profile');
@@ -600,23 +567,16 @@ class _StoryEditPageState extends State<StoryEditPage> {
         longitude: _isLocationEnabled ? _currentPosition?.longitude : null,
       );
 
-      dialogNavigator.pop(); // Close loading dialog
+      if (!mounted) return;
       navigator.pop(); // Back to where the camera was opened from
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Story uploaded successfully!'),
-          backgroundColor: Colors.green,
-        ),
-      );
+      AppSnackbar.success(navigator.context, 'Shared to your story');
     } catch (e) {
       debugPrint('Error uploading story: $e');
-      dialogNavigator.pop(); // Close loading dialog
-      if (mounted) setState(() => _isUploading = false);
-      messenger.showSnackBar(
-        const SnackBar(
-          content: Text('Failed to upload story. Please try again.'),
-          backgroundColor: Colors.red,
-        ),
+      if (!mounted) return;
+      setState(() => _isUploading = false);
+      AppSnackbar.error(
+        context,
+        'Couldn\'t share your story. Check your connection and try again.',
       );
     }
   }
@@ -722,9 +682,9 @@ class _StoryEditPageState extends State<StoryEditPage> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: !_hasEdits && !_isToolMode,
+      canPop: !_hasEdits && !_isToolMode && !_isUploading,
       onPopInvokedWithResult: (didPop, _) {
-        if (didPop) return;
+        if (didPop || _isUploading) return;
         if (_isTextMode) {
           _closeTextEditor();
         } else if (_isDrawMode) {
@@ -968,7 +928,7 @@ class _StoryEditPageState extends State<StoryEditPage> {
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
                         color: _overTrash
-                            ? const Color(0xFFFF7675)
+                            ? AppColors.error
                             : Colors.black.withValues(alpha: 0.45),
                         border: Border.all(
                           color: Colors.white.withValues(alpha: 0.7),
@@ -991,7 +951,7 @@ class _StoryEditPageState extends State<StoryEditPage> {
   Widget _buildPhoto() {
     Widget error(BuildContext context, Object error, StackTrace? stack) =>
         Container(
-          color: const Color(0xFF1A1A2E),
+          color: storyCanvas,
           child: const Center(
             child: Icon(Icons.broken_image_outlined,
                 color: Colors.white54, size: 48),
@@ -1085,38 +1045,47 @@ class _StoryEditPageState extends State<StoryEditPage> {
       itemBuilder: (context, index) {
         final filter = _storyFilters[index];
         final selected = index == _filterIndex;
-        return GestureDetector(
-          onTap: () => _selectFilter(index),
-          child: Column(
-            children: [
-              AnimatedContainer(
-                duration: const Duration(milliseconds: 160),
-                padding: const EdgeInsets.all(2.5),
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(14),
-                  gradient: selected ? _brandGradient : null,
-                  color: selected ? null : Colors.white.withValues(alpha: 0.25),
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(11.5),
-                  child: SizedBox(
-                    width: 56,
-                    height: 72,
-                    child: _filtered(filter, _buildPhoto()),
+        return Semantics(
+          button: true,
+          selected: selected,
+          label: 'Filter: ${filter.name}',
+          excludeSemantics: true,
+          child: GestureDetector(
+            onTap: () => _selectFilter(index),
+            child: Column(
+              children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.all(2.5),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    gradient: selected ? _brandGradient : null,
+                    color:
+                        selected ? null : Colors.white.withValues(alpha: 0.25),
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(11.5),
+                    child: SizedBox(
+                      width: 56,
+                      height: 72,
+                      child: _filtered(filter, _buildPhoto()),
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                filter.name,
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                  shadows: const [Shadow(blurRadius: 6, color: Colors.black54)],
+                const SizedBox(height: 5),
+                Text(
+                  filter.name,
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    shadows: const [
+                      Shadow(blurRadius: 6, color: Colors.black54)
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
@@ -1224,6 +1193,25 @@ class _StoryEditPageState extends State<StoryEditPage> {
   }
 
   Widget _buildLocationChip() {
+    return Semantics(
+      button: true,
+      label: 'Location: $_locationName. Remove location',
+      excludeSemantics: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: _toggleLocation,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: AppSizes.minTapTarget),
+          child: Center(
+            widthFactor: 1,
+            child: _locationChipBody(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _locationChipBody() {
     return GestureDetector(
       onTap: _toggleLocation,
       child: ClipRRect(
@@ -1283,79 +1271,23 @@ class _StoryEditPageState extends State<StoryEditPage> {
       );
     }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.lg, AppSpacing.md, AppSpacing.lg, AppSpacing.md),
       child: Row(
         children: [
-          // Retake
-          GestureDetector(
-            onTap: _isUploading ? null : _retakePhoto,
-            child: Container(
-              height: 52,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(26),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
-              ),
-              child: const Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.camera_alt_outlined,
-                      color: Colors.white, size: 20),
-                  SizedBox(width: 8),
-                  Text(
-                    'Retake',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          StoryPillButton(
+            label: 'Retake',
+            icon: Icons.camera_alt_outlined,
+            onPressed: _isUploading ? null : _retakePhoto,
           ),
-          const SizedBox(width: 12),
-
-          // Share
+          const SizedBox(width: AppSpacing.md),
           Expanded(
-            child: GestureDetector(
-              onTap: _isUploading ? null : _uploadStory,
-              child: AnimatedOpacity(
-                opacity: _isUploading ? 0.6 : 1,
-                duration: const Duration(milliseconds: 160),
-                child: Container(
-                  height: 52,
-                  decoration: BoxDecoration(
-                    gradient: _brandGradient,
-                    borderRadius: BorderRadius.circular(26),
-                    boxShadow: [
-                      BoxShadow(
-                        color: _brandPurple.withValues(alpha: 0.45),
-                        blurRadius: 18,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        'Share to story',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: 0.2,
-                        ),
-                      ),
-                      SizedBox(width: 8),
-                      Icon(Icons.arrow_forward_rounded,
-                          color: Colors.white, size: 20),
-                    ],
-                  ),
-                ),
-              ),
+            child: StoryPillButton(
+              label: _isUploading ? 'Sharing…' : 'Share to story',
+              trailingIcon: Icons.arrow_forward_rounded,
+              primary: true,
+              isLoading: _isUploading,
+              onPressed: _uploadStory,
             ),
           ),
         ],
@@ -1394,23 +1326,9 @@ class _StoryEditPageState extends State<StoryEditPage> {
                                 color: Colors.white, size: 22),
                           ),
                           const Spacer(),
-                          TextButton(
+                          StoryPillButton(
+                            label: 'Done',
                             onPressed: _closeTextEditor,
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 18, vertical: 10),
-                              shape: const StadiumBorder(),
-                              backgroundColor:
-                                  Colors.white.withValues(alpha: 0.14),
-                            ),
-                            child: const Text(
-                              'Done',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
                           ),
                         ],
                       ),
@@ -1475,41 +1393,53 @@ class _StoryEditPageState extends State<StoryEditPage> {
     required ValueChanged<int> onSelected,
   }) {
     return SizedBox(
-      height: 44,
+      height: 48,
       child: Center(
         child: ListView.separated(
           shrinkWrap: true,
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: 16),
           itemCount: _textColors.length,
-          separatorBuilder: (_, __) => const SizedBox(width: 12),
+          separatorBuilder: (_, __) => const SizedBox(width: 2),
           itemBuilder: (context, index) {
             final isSelected = index == selected;
-            return GestureDetector(
-              onTap: () {
-                HapticFeedback.selectionClick();
-                onSelected(index);
-              },
-              child: Center(
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 140),
-                  width: isSelected ? 34 : 26,
-                  height: isSelected ? 34 : 26,
-                  decoration: BoxDecoration(
-                    color: _textColors[index],
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: Colors.white,
-                      width: isSelected ? 3 : 1.5,
+            return Semantics(
+              button: true,
+              selected: isSelected,
+              label: '${_textColorNames[index]} colour',
+              excludeSemantics: true,
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  onSelected(index);
+                },
+                // 44px target around the small swatch.
+                child: SizedBox(
+                  width: 44,
+                  child: Center(
+                    child: AnimatedContainer(
+                      duration: AppDurations.fast,
+                      width: isSelected ? 34 : 26,
+                      height: isSelected ? 34 : 26,
+                      decoration: BoxDecoration(
+                        color: _textColors[index],
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Colors.white,
+                          width: isSelected ? 3 : 1.5,
+                        ),
+                        boxShadow: isSelected
+                            ? [
+                                BoxShadow(
+                                  color:
+                                      _textColors[index].withValues(alpha: 0.6),
+                                  blurRadius: 10,
+                                ),
+                              ]
+                            : null,
+                      ),
                     ),
-                    boxShadow: isSelected
-                        ? [
-                            BoxShadow(
-                              color: _textColors[index].withValues(alpha: 0.6),
-                              blurRadius: 10,
-                            ),
-                          ]
-                        : null,
                   ),
                 ),
               ),

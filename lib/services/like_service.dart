@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../utils/profile_utils.dart';
@@ -17,15 +19,29 @@ class LikeService {
   static CollectionReference<Map<String, dynamic>> get _matches =>
       _firestore.collection('matches');
 
+  static final StreamController<String> _swiped =
+      StreamController<String>.broadcast();
+
+  /// Ids of people the current user just liked, super liked or passed on,
+  /// from anywhere in the app. Lists of pending likes use it to drop
+  /// someone as soon as they've been answered.
+  static Stream<String> get swipedUserIds => _swiped.stream;
+
+  static Future<bool> _announce(String userId, Future<bool> result) async {
+    final ok = await result;
+    if (ok) _swiped.add(userId);
+    return ok;
+  }
+
   /// Like another user. If they already liked (or super liked) us, a match is
   /// created atomically together with the like. Returns false on failure.
-  static Future<bool> sendLike(String targetUserId) =>
-      _sendPositiveSwipe(targetUserId, superLike: false);
+  static Future<bool> sendLike(String targetUserId) => _announce(
+      targetUserId, _sendPositiveSwipe(targetUserId, superLike: false));
 
   /// Super like another user. This is a stronger request, not an automatic
   /// match: the other person still has to like back.
-  static Future<bool> sendSuperLike(String targetUserId) =>
-      _sendPositiveSwipe(targetUserId, superLike: true);
+  static Future<bool> sendSuperLike(String targetUserId) => _announce(
+      targetUserId, _sendPositiveSwipe(targetUserId, superLike: true));
 
   static Future<bool> _sendPositiveSwipe(
     String targetUserId, {
@@ -137,7 +153,10 @@ class LikeService {
   }
 
   /// Record a pass. Also used to dismiss an incoming request.
-  static Future<bool> sendDislike(String targetUserId) async {
+  static Future<bool> sendDislike(String targetUserId) =>
+      _announce(targetUserId, _sendDislike(targetUserId));
+
+  static Future<bool> _sendDislike(String targetUserId) async {
     try {
       final currentUser = _auth.currentUser;
       if (currentUser == null) return false;

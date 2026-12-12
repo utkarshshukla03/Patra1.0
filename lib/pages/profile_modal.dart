@@ -1,18 +1,121 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import '../models/user.dart' as UserModel;
-import '../utils/text_utils.dart';
+import 'package:flutter/semantics.dart';
 
+import '../models/user.dart' as user_model;
+import '../theme/theme.dart';
+import '../utils/firestore_logger.dart';
+import '../utils/text_utils.dart';
+import '../widgets/ui/ui.dart';
+
+/// Full profile in a bottom sheet: photos, details, and optional
+/// Pass / Super like / Like actions, plus Report and Block.
+///
+/// Open it with [ProfileModal.show] (when you have the user) or
+/// [ProfileModal.showForUserId] (when you only have their id).
 class ProfileModal extends StatefulWidget {
-  final String? userId; // For request users
-  final UserModel.User? user; // For homepage users
-  final Map<String, dynamic>? requestUserData; // For request user data
+  final user_model.User user;
+
+  /// Swipe actions. Each one closes the sheet, then runs. Leave all null to
+  /// show the profile without actions (e.g. from a chat).
+  final VoidCallback? onPass;
+  final VoidCallback? onSuperLike;
+  final VoidCallback? onLike;
+
+  /// Label for the like button, e.g. "Like back" for incoming likes.
+  final String likeLabel;
+
+  /// Set when the two are matched, so a block also ends the match.
+  final String? matchId;
+
+  /// Runs after this person is blocked from the sheet (the sheet has
+  /// already closed). Use it to drop them from the screen underneath.
+  final VoidCallback? onRemoved;
+
+  /// The user previewing their own profile: hides Report and Block and
+  /// shows a note that this is how others see them.
+  final bool isPreview;
 
   const ProfileModal({
     super.key,
-    this.userId,
-    this.user,
-    this.requestUserData,
+    required this.user,
+    this.onPass,
+    this.onSuperLike,
+    this.onLike,
+    this.likeLabel = 'Like',
+    this.matchId,
+    this.onRemoved,
+    this.isPreview = false,
   });
+
+  static Future<void> show(
+    BuildContext context, {
+    required user_model.User user,
+    VoidCallback? onPass,
+    VoidCallback? onSuperLike,
+    VoidCallback? onLike,
+    String likeLabel = 'Like',
+    String? matchId,
+    VoidCallback? onRemoved,
+    bool isPreview = false,
+  }) {
+    return showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (_) => ProfileModal(
+        user: user,
+        onPass: onPass,
+        onSuperLike: onSuperLike,
+        onLike: onLike,
+        likeLabel: likeLabel,
+        matchId: matchId,
+        onRemoved: onRemoved,
+        isPreview: isPreview,
+      ),
+    );
+  }
+
+  /// Loads the person's current public profile, then opens it. Shows a
+  /// message instead if it can't be loaded or no longer exists.
+  static Future<void> showForUserId(
+    BuildContext context,
+    String userId, {
+    VoidCallback? onPass,
+    VoidCallback? onSuperLike,
+    VoidCallback? onLike,
+    String likeLabel = 'Like',
+    String? matchId,
+    VoidCallback? onRemoved,
+  }) async {
+    try {
+      final doc = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(userId)
+          .loggedGet();
+      if (!context.mounted) return;
+      if (!doc.exists) {
+        AppSnackbar.show(context, 'This profile is no longer available.');
+        return;
+      }
+      await show(
+        context,
+        user: user_model.User.fromSnap(doc),
+        onPass: onPass,
+        onSuperLike: onSuperLike,
+        onLike: onLike,
+        likeLabel: likeLabel,
+        matchId: matchId,
+        onRemoved: onRemoved,
+      );
+    } catch (e) {
+      debugPrint('Could not load profile $userId: $e');
+      if (context.mounted) {
+        AppSnackbar.error(context, "Couldn't load this profile. Try again.");
+      }
+    }
+  }
 
   @override
   State<ProfileModal> createState() => _ProfileModalState();
@@ -20,515 +123,387 @@ class ProfileModal extends StatefulWidget {
 
 class _ProfileModalState extends State<ProfileModal> {
   final PageController _pageController = PageController();
-  int _currentImageIndex = 0;
+  int _photoIndex = 0;
 
-  // Get images based on data source
-  List<String> get _images {
-    if (widget.user != null) {
-      // HomePage user
-      if (widget.user!.photoUrls != null &&
-          widget.user!.photoUrls!.isNotEmpty) {
-        return widget.user!.photoUrls!;
-      } else {
-        return [
-          widget.user!.primaryPhotoUrl.isNotEmpty
-              ? widget.user!.primaryPhotoUrl
-              : 'https://via.placeholder.com/400x600?text=No+Image'
-        ];
-      }
+  user_model.User get _user => widget.user;
+  String get _name => TextUtils.formatUsername(_user.username);
+
+  List<String> get _photos {
+    final urls = [
+      ...?_user.photoUrls,
+      if (_user.photoUrls == null || _user.photoUrls!.isEmpty)
+        _user.primaryPhotoUrl,
+    ];
+    return [
+      for (final url in urls)
+        if (url.trim().isNotEmpty) url
+    ];
+  }
+
+  bool get _hasActions =>
+      widget.onPass != null ||
+      widget.onSuperLike != null ||
+      widget.onLike != null;
+
+  @override
+  void dispose() {
+    _pageController.dispose();
+    super.dispose();
+  }
+
+  void _goToPhoto(int index) {
+    if (index < 0 || index >= _photos.length) return;
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _pageController.jumpToPage(index);
     } else {
-      // Request user - use real data from Firebase
-      final photoUrls = widget.requestUserData?['photoUrls'] as List<dynamic>?;
-      if (photoUrls != null && photoUrls.isNotEmpty) {
-        final urlList = photoUrls.map((url) => url.toString()).toList();
-        return urlList;
-      } else {
-        // Fallback to primary photo
-        final primaryPhoto = widget.requestUserData?['photo'] as String?;
-        return [
-          primaryPhoto ?? 'https://via.placeholder.com/400x600?text=No+Image'
-        ];
-      }
+      _pageController.animateToPage(
+        index,
+        duration: AppDurations.normal,
+        curve: Curves.easeOutCubic,
+      );
     }
   }
 
-  // Get profile data based on source
-  Map<String, dynamic> get _profileData {
-    if (widget.user != null) {
-      // HomePage user
-      return {
-        'name': TextUtils.formatUsername(widget.user!.username),
-        'age': widget.user!.calculatedAge,
-        'bio': widget.user!.bio ?? 'No bio available',
-        'interests': widget.user!.interests ?? [],
-        'location': widget.user!.location,
-        'gender': widget.user!.gender,
-        'orientation': widget.user!.orientation ?? [],
-      };
-    } else {
-      // Request user - use real Firebase data
-      final interests =
-          widget.requestUserData?['interests'] as List<dynamic>? ?? [];
-      final orientation =
-          widget.requestUserData?['orientation'] as List<dynamic>? ?? [];
+  void _act(VoidCallback action) {
+    Navigator.of(context).pop();
+    action();
+  }
 
-      return {
-        'name': widget.requestUserData?['name'] ?? 'Unknown User',
-        'age': widget.requestUserData?['age'] ?? 'Unknown Age',
-        'bio': widget.requestUserData?['bio'] ?? 'No bio available',
-        'interests': interests.map((e) => e.toString()).toList(),
-        'location': widget.requestUserData?['location'] ?? 'Unknown location',
-        'gender': widget.requestUserData?['gender'] ?? 'Not specified',
-        'orientation': orientation.map((e) => e.toString()).toList(),
-      };
-    }
+  Future<void> _report() async {
+    final blocked = await SafetyActions.report(context,
+        userId: _user.uid, userName: _name, matchId: widget.matchId);
+    if (blocked) _closeAfterBlock();
+  }
+
+  Future<void> _block() async {
+    final blocked = await SafetyActions.block(context,
+        userId: _user.uid, userName: _name, matchId: widget.matchId);
+    if (blocked) _closeAfterBlock();
+  }
+
+  void _closeAfterBlock() {
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    widget.onRemoved?.call();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      height: MediaQuery.of(context).size.height * 0.9,
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(20),
-          topRight: Radius.circular(20),
-        ),
-      ),
+    return FractionallySizedBox(
+      heightFactor: 0.94,
       child: Column(
         children: [
-          // Handle bar
-          Container(
-            margin: const EdgeInsets.symmetric(vertical: 12),
-            width: 40,
-            height: 4,
-            decoration: BoxDecoration(
-              color: Colors.grey.shade300,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-
           Expanded(
             child: SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xl),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Image carousel
-                  Container(
-                    height: MediaQuery.of(context).size.height * 0.5,
-                    child: Stack(
-                      children: [
-                        PageView.builder(
-                          controller: _pageController,
-                          onPageChanged: (index) {
-                            setState(() {
-                              _currentImageIndex = index;
-                            });
-                          },
-                          itemCount: _images.length,
-                          itemBuilder: (context, index) {
-                            return Container(
-                              margin:
-                                  const EdgeInsets.symmetric(horizontal: 16),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(20),
-                                color: Colors.grey.shade200,
-                              ),
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(20),
-                                child: Image.network(
-                                  _images[index],
-                                  fit: BoxFit.cover,
-                                  loadingBuilder:
-                                      (context, child, loadingProgress) {
-                                    if (loadingProgress == null) return child;
-                                    return Center(
-                                      child: CircularProgressIndicator(
-                                        value: loadingProgress
-                                                    .expectedTotalBytes !=
-                                                null
-                                            ? loadingProgress
-                                                    .cumulativeBytesLoaded /
-                                                loadingProgress
-                                                    .expectedTotalBytes!
-                                            : null,
-                                      ),
-                                    );
-                                  },
-                                  errorBuilder: (context, error, stackTrace) {
-                                    print(
-                                        '🚨 Error loading image ${_images[index]}: $error');
-                                    return Container(
-                                      color: Colors.grey.shade200,
-                                      child: Column(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.center,
-                                        children: [
-                                          Icon(Icons.broken_image,
-                                              size: 50, color: Colors.grey),
-                                          SizedBox(height: 8),
-                                          Text('Image failed to load',
-                                              style: TextStyle(
-                                                  color: Colors.grey)),
-                                          SizedBox(height: 4),
-                                          Text('Index: $index',
-                                              style: TextStyle(
-                                                  color: Colors.grey,
-                                                  fontSize: 12)),
-                                        ],
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+                  _buildPhotos(),
+                  _buildDetails(),
+                ],
+              ),
+            ),
+          ),
+          if (_hasActions) _buildActions(),
+        ],
+      ),
+    );
+  }
 
-                        // Image indicators
-                        Positioned(
-                          top: 20,
-                          left: 16,
-                          right: 16,
-                          child: Row(
-                            children: List.generate(_images.length, (index) {
-                              return Expanded(
-                                child: Container(
-                                  margin: EdgeInsets.symmetric(horizontal: 2),
-                                  height: 3,
-                                  decoration: BoxDecoration(
-                                    color: _currentImageIndex == index
-                                        ? Colors.white
-                                        : Colors.white.withOpacity(0.4),
-                                    borderRadius: BorderRadius.circular(1.5),
-                                  ),
-                                ),
-                              );
-                            }),
-                          ),
-                        ),
+  Widget _buildPhotos() {
+    final photos = _photos;
+    final count = photos.isEmpty ? 1 : photos.length;
 
-                        // Close button
-                        Positioned(
-                          top: 20,
-                          right: 24,
-                          child: GestureDetector(
-                            onTap: () => Navigator.pop(context),
-                            child: Container(
-                              padding: const EdgeInsets.all(8),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withOpacity(0.3),
-                                shape: BoxShape.circle,
-                              ),
-                              child: const Icon(
-                                Icons.close,
-                                color: Colors.white,
-                                size: 20,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final height = (constraints.maxWidth * 1.25)
+            .clamp(0.0, MediaQuery.sizeOf(context).height * 0.55);
+        return Semantics(
+          label: photos.length > 1
+              ? '$_name, photo ${_photoIndex + 1} of ${photos.length}'
+              : '$_name, photo',
+          image: true,
+          customSemanticsActions: photos.length > 1
+              ? {
+                  const CustomSemanticsAction(label: 'Next photo'): () =>
+                      _goToPhoto(_photoIndex + 1),
+                  const CustomSemanticsAction(label: 'Previous photo'): () =>
+                      _goToPhoto(_photoIndex - 1),
+                }
+              : null,
+          child: ClipRRect(
+            borderRadius: AppRadius.lgAll,
+            child: SizedBox(
+              height: height,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  ExcludeSemantics(
+                    child: PageView.builder(
+                      controller: _pageController,
+                      itemCount: count,
+                      onPageChanged: (i) => setState(() => _photoIndex = i),
+                      itemBuilder: (_, i) => GestureDetector(
+                        // Tap the left or right side to step through photos.
+                        onTapUp: (details) {
+                          final right = details.localPosition.dx >
+                              constraints.maxWidth / 2;
+                          _goToPhoto(_photoIndex + (right ? 1 : -1));
+                        },
+                        child: AppNetworkPhoto(
+                            url: photos.isEmpty ? '' : photos[i]),
+                      ),
                     ),
                   ),
-
-                  // Profile Info
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // 1. Name and Age (Most Important)
-                        Row(
+                  if (photos.length > 1)
+                    Positioned(
+                      top: AppSpacing.sm,
+                      left: AppSpacing.md,
+                      right: 64,
+                      child: ExcludeSemantics(
+                        child: Row(
                           children: [
-                            Expanded(
-                              child: Text(
-                                _profileData['name'],
-                                style: const TextStyle(
-                                  fontSize: 28,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.black87,
-                                ),
-                              ),
-                            ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.pink.shade50,
-                                borderRadius: BorderRadius.circular(15),
-                                border: Border.all(
-                                  color: Colors.pink.shade200,
-                                ),
-                              ),
-                              child: Text(
-                                '${_profileData['age']}',
-                                style: TextStyle(
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w600,
-                                  color: Colors.pink.shade700,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 16),
-
-                        // 2. Location (Important for dating)
-                        if (_profileData['location'] != null &&
-                            _profileData['location'] != 'Unknown location' &&
-                            _profileData['location'].toString().isNotEmpty) ...[
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.location_on,
-                                size: 18,
-                                color: Colors.grey.shade600,
-                              ),
-                              const SizedBox(width: 6),
+                            for (var i = 0; i < photos.length; i++) ...[
+                              if (i > 0) const SizedBox(width: AppSpacing.xs),
                               Expanded(
-                                child: Text(
-                                  _profileData['location'],
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    color: Colors.grey.shade700,
-                                    fontWeight: FontWeight.w500,
+                                child: Container(
+                                  height: 3,
+                                  decoration: BoxDecoration(
+                                    color: i == _photoIndex
+                                        ? Colors.white
+                                        : Colors.white.withValues(alpha: 0.45),
+                                    borderRadius: AppRadius.pillAll,
+                                    boxShadow: const [
+                                      BoxShadow(
+                                          color: Color(0x33000000),
+                                          blurRadius: 4),
+                                    ],
                                   ),
                                 ),
                               ),
                             ],
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-
-                        // 3. Bio/About (Personal Description)
-                        if (_profileData['bio'] != null &&
-                            _profileData['bio'] != 'No bio available' &&
-                            _profileData['bio'].toString().isNotEmpty) ...[
-                          const Text(
-                            'About',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black87,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: Colors.grey.shade50,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: Colors.grey.shade200,
-                              ),
-                            ),
-                            child: Text(
-                              _profileData['bio'],
-                              style: const TextStyle(
-                                fontSize: 16,
-                                height: 1.5,
-                                color: Colors.black87,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                        ],
-
-                        // 4. Looking For (What they want)
-                        if (_profileData['orientation'] != null &&
-                            (_profileData['orientation'] as List)
-                                .isNotEmpty) ...[
-                          const Text(
-                            'Looking for',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black87,
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(16),
-                            decoration: BoxDecoration(
-                              color: Colors.blue.shade50,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: Colors.blue.shade200,
-                              ),
-                            ),
-                            child: Text(
-                              (_profileData['orientation'] as List).join(', '),
-                              style: TextStyle(
-                                fontSize: 16,
-                                height: 1.4,
-                                color: Colors.blue.shade800,
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 24),
-                        ],
-
-                        // 5. Interests/Hobbies (Compatibility)
-                        if ((_profileData['interests'] as List).isNotEmpty) ...[
-                          const Text(
-                            'Interests',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.black87,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: (_profileData['interests']
-                                    as List<dynamic>)
-                                .map((interest) => Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 14, vertical: 8),
-                                      decoration: BoxDecoration(
-                                        color: Colors.pink.shade50,
-                                        borderRadius: BorderRadius.circular(20),
-                                        border: Border.all(
-                                          color: Colors.pink.shade200,
-                                          width: 1,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        interest.toString(),
-                                        style: TextStyle(
-                                          color: Colors.pink.shade700,
-                                          fontWeight: FontWeight.w600,
-                                          fontSize: 14,
-                                        ),
-                                      ),
-                                    ))
-                                .toList(),
-                          ),
-                          const SizedBox(height: 24),
-                        ],
-
-                        // 6. Additional Info (Gender, etc.)
-                        if (_profileData['gender'] != null &&
-                            _profileData['gender'] != 'Not specified' &&
-                            _profileData['gender'].toString().isNotEmpty) ...[
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 12,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.grey.shade50,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: Colors.grey.shade200,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  _getGenderIcon(_profileData['gender']),
-                                  size: 20,
-                                  color: Colors.grey.shade600,
-                                ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  _profileData['gender'],
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    color: Colors.grey.shade700,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                        ],
-                      ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  Positioned(
+                    top: AppSpacing.xs,
+                    right: AppSpacing.xs,
+                    child: AppCircleButton(
+                      icon: Icons.keyboard_arrow_down_rounded,
+                      tooltip: 'Close profile',
+                      onPressed: () => Navigator.of(context).pop(),
                     ),
                   ),
                 ],
               ),
             ),
           ),
-        ],
-      ),
+        );
+      }),
     );
   }
 
-  Widget _buildInfoSection(String label, String? value) {
-    if (value == null ||
-        value.isEmpty ||
-        value == 'Unknown location' ||
-        value == 'Not specified') {
-      return SizedBox.shrink();
-    }
+  Widget _buildDetails() {
+    final text = context.text;
+    final patra = context.patra;
+    final age = _user.ageLabel;
+    final location = _user.location?.trim() ?? '';
+    final bio = _user.bio?.trim() ?? '';
+    final lookingFor = _user.orientation ?? const <String>[];
+    final interests = _user.interests ?? const <String>[];
+    final gender = _user.gender?.trim() ?? '';
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.fromLTRB(
+          AppSpacing.screen, AppSpacing.lg, AppSpacing.screen, 0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-              color: Colors.grey,
-            ),
+          Row(
+            children: [
+              Flexible(
+                child: Semantics(
+                  header: true,
+                  child: Text(
+                    age.isEmpty ? _name : '$_name, $age',
+                    style: text.headlineSmall?.copyWith(fontSize: 28),
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              const VerifiedMark(size: 22),
+            ],
           ),
-          const SizedBox(height: 8),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            decoration: BoxDecoration(
-              color: Colors.grey.shade50,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: Colors.grey.shade200,
+          if (location.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Row(
+              children: [
+                Icon(Icons.location_on_outlined,
+                    size: 18, color: patra.textSecondary),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: Text(
+                    location,
+                    style: text.bodyLarge?.copyWith(color: patra.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (bio.isNotEmpty)
+            _Section(
+              title: 'About',
+              child: Text(bio, style: text.bodyLarge?.copyWith(height: 1.5)),
+            ),
+          if (lookingFor.isNotEmpty)
+            _Section(
+              title: 'Looking for',
+              child: _Tags(labels: lookingFor),
+            ),
+          if (interests.isNotEmpty)
+            _Section(
+              title: 'Interests',
+              child: _Tags(labels: interests),
+            ),
+          if (gender.isNotEmpty && gender != 'Prefer not to say')
+            _Section(
+              title: 'Basics',
+              child: Wrap(
+                spacing: AppSpacing.sm,
+                runSpacing: AppSpacing.sm,
+                children: [
+                  AppTag(label: gender, icon: Icons.person_outline_rounded),
+                ],
               ),
             ),
-            child: Text(
-              value,
-              style: const TextStyle(
-                fontSize: 15,
-                height: 1.4,
+          const SizedBox(height: AppSpacing.xl),
+          const Divider(),
+          const SizedBox(height: AppSpacing.sm),
+          if (widget.isPreview)
+            Center(
+              child: Text(
+                'This is how other people see your profile.',
+                textAlign: TextAlign.center,
+                style: context.text.bodySmall
+                    ?.copyWith(color: context.patra.textSecondary),
+              ),
+            )
+          else
+            Center(
+              child: Wrap(
+                alignment: WrapAlignment.center,
+                spacing: AppSpacing.sm,
+                children: [
+                  AppButton.text(
+                    label: 'Report $_name',
+                    icon: Icons.flag_outlined,
+                    size: AppButtonSize.small,
+                    onPressed: _report,
+                  ),
+                  AppButton.text(
+                    label: 'Block',
+                    icon: Icons.block_rounded,
+                    size: AppButtonSize.small,
+                    onPressed: _block,
+                  ),
+                ],
               ),
             ),
-          ),
         ],
       ),
     );
   }
 
-  // Helper method to get gender icon
-  IconData _getGenderIcon(String? gender) {
-    switch (gender?.toLowerCase()) {
-      case 'male':
-        return Icons.male;
-      case 'female':
-        return Icons.female;
-      case 'non-binary':
-      case 'other':
-        return Icons.transgender;
-      default:
-        return Icons.person;
-    }
+  Widget _buildActions() {
+    final patra = context.patra;
+    final colors = context.colors;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (widget.onPass != null)
+                AppCircleButton(
+                  icon: Icons.close_rounded,
+                  tooltip: 'Pass',
+                  color: patra.pass,
+                  size: 60,
+                  onPressed: () => _act(widget.onPass!),
+                ),
+              if (widget.onSuperLike != null) ...[
+                const SizedBox(width: AppSpacing.xl),
+                AppCircleButton(
+                  icon: Icons.star_rounded,
+                  tooltip: 'Super like',
+                  color: patra.superLike,
+                  size: 52,
+                  onPressed: () => _act(widget.onSuperLike!),
+                ),
+              ],
+              if (widget.onLike != null) ...[
+                const SizedBox(width: AppSpacing.xl),
+                AppCircleButton(
+                  icon: Icons.favorite_rounded,
+                  tooltip: widget.likeLabel,
+                  color: patra.like,
+                  size: 60,
+                  onPressed: () => _act(widget.onLike!),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
   }
+}
+
+class _Section extends StatelessWidget {
+  final String title;
+  final Widget child;
+
+  const _Section({required this.title, required this.child});
 
   @override
-  void dispose() {
-    _pageController.dispose();
-    super.dispose();
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            header: true,
+            child: Text(title, style: context.text.titleMedium),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _Tags extends StatelessWidget {
+  final List<String> labels;
+
+  const _Tags({required this.labels});
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.sm,
+      children: [for (final label in labels) AppTag(label: label)],
+    );
   }
 }

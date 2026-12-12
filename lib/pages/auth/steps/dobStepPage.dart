@@ -1,72 +1,26 @@
 import 'package:flutter/material.dart';
+
+import '../../../theme/theme.dart';
+import '../../../utils/profile_utils.dart';
 import 'signup_widgets.dart';
 
 class DobStepPage extends StatefulWidget {
-  final Function(DateTime) onNext;
+  final ValueChanged<DateTime> onNext;
   final VoidCallback onBack;
 
+  /// Today, for tests. Defaults to [DateTime.now].
+  final DateTime Function()? clock;
+
   const DobStepPage({
-    Key? key,
+    super.key,
     required this.onNext,
     required this.onBack,
-  }) : super(key: key);
+    this.clock,
+  });
 
-  @override
-  State<DobStepPage> createState() => _DobStepPageState();
-}
-
-class _DobStepPageState extends State<DobStepPage> {
-  DateTime? selectedDate;
-  final TextEditingController _dobController = TextEditingController();
-
-  @override
-  void dispose() {
-    _dobController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _selectDate(BuildContext context) async {
-    final DateTime currentDate = DateTime.now();
-    final DateTime minDate = DateTime(currentDate.year - 100); // 100 years ago
-    // Must be 18+: anyone born on or before this exact date today.
-    final DateTime maxDate =
-        DateTime(currentDate.year - 18, currentDate.month, currentDate.day);
-
-    final DateTime? picked = await showDatePicker(
-      context: context,
-      initialDate: selectedDate ?? maxDate,
-      firstDate: minDate,
-      lastDate: maxDate,
-      helpText: 'Select your date of birth',
-      cancelText: 'Cancel',
-      confirmText: 'Select',
-      builder: (BuildContext context, Widget? child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: Colors.pink,
-              onPrimary: Colors.white,
-              surface: Colors.white,
-              onSurface: Colors.black,
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
-
-    if (picked != null && picked != selectedDate) {
-      setState(() {
-        selectedDate = picked;
-        _dobController.text =
-            "${picked.day.toString().padLeft(2, '0')}/${picked.month.toString().padLeft(2, '0')}/${picked.year}";
-      });
-    }
-  }
-
-  int _calculateAge(DateTime birthDate) {
-    final DateTime today = DateTime.now();
-    int age = today.year - birthDate.year;
+  /// Whole years between [birthDate] and [today].
+  static int ageOn(DateTime birthDate, DateTime today) {
+    var age = today.year - birthDate.year;
     if (today.month < birthDate.month ||
         (today.month == birthDate.month && today.day < birthDate.day)) {
       age--;
@@ -75,112 +29,132 @@ class _DobStepPageState extends State<DobStepPage> {
   }
 
   @override
+  State<DobStepPage> createState() => _DobStepPageState();
+}
+
+class _DobStepPageState extends State<DobStepPage> {
+  DateTime? _selected;
+
+  DateTime get _today => (widget.clock ?? DateTime.now)();
+
+  Future<void> _pickDate() async {
+    final today = _today;
+    // Must be 18+: anyone born on or before this exact date today.
+    final latest =
+        DateTime(today.year - ProfileUtils.minimumAge, today.month, today.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selected ?? latest,
+      firstDate: DateTime(today.year - 100),
+      lastDate: latest,
+      // Start on the year grid: scrolling back month by month is slow.
+      initialDatePickerMode:
+          _selected == null ? DatePickerMode.year : DatePickerMode.day,
+      helpText: 'Your date of birth',
+      confirmText: 'Done',
+    );
+    if (picked != null && mounted) setState(() => _selected = picked);
+  }
+
+  String _format(DateTime date) {
+    return MaterialLocalizations.of(context).formatMediumDate(date);
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final age = selectedDate != null ? _calculateAge(selectedDate!) : null;
+    final selected = _selected;
+    final age = selected == null ? null : DobStepPage.ageOn(selected, _today);
+    final canContinue = age != null && age >= ProfileUtils.minimumAge;
+    final colors = context.colors;
+
     return SignupStepBody(
       actions: SignupActions(
         primary: SignupPrimaryButton(
           label: 'Continue',
-          onPressed: age != null && age >= 18
-              ? () => widget.onNext(selectedDate!)
-              : null,
+          onPressed: canContinue ? () => widget.onNext(selected!) : null,
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SignupBackButton(onPressed: widget.onBack),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.sm),
           const SignupHeading(
             title: 'When\'s your birthday?',
-            subtitle:
-                'Your age is shown on your profile. Your birthday stays private.',
+            subtitle: 'Your age is shown on your profile. Your birthday '
+                'stays private.',
           ),
-          const SizedBox(height: 32),
-
-          // Date input
+          const SizedBox(height: AppSpacing.xl),
           Semantics(
             button: true,
-            label: selectedDate != null
-                ? 'Date of birth, ${_dobController.text}. Tap to change'
-                : 'Select your date of birth',
-            child: GestureDetector(
-              onTap: () => _selectDate(context),
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: Colors.grey[50],
-                  border: Border.all(
-                    color:
-                        selectedDate != null ? Colors.pink : Colors.grey[300]!,
-                    width: 2,
-                  ),
-                  borderRadius: BorderRadius.circular(20),
+            label: selected == null
+                ? 'Choose your date of birth'
+                : 'Date of birth, ${_format(selected)}, age $age. '
+                    'Tap to change',
+            excludeSemantics: true,
+            child: Material(
+              color: selected == null
+                  ? colors.surfaceContainerLow
+                  : colors.primaryContainer,
+              shape: RoundedRectangleBorder(
+                borderRadius: AppRadius.mdAll,
+                side: BorderSide(
+                  color:
+                      selected == null ? colors.outlineVariant : colors.primary,
+                  width: selected == null ? 1 : 2,
                 ),
-                child: ExcludeSemantics(
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: _pickDate,
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.lg),
                   child: Row(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: selectedDate != null
-                              ? Colors.pink
-                              : Colors.grey[400],
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: const Icon(Icons.cake,
-                            color: Colors.white, size: 24),
+                      Icon(
+                        Icons.cake_outlined,
+                        color: selected == null
+                            ? context.patra.textSecondary
+                            : colors.primary,
                       ),
-                      const SizedBox(width: 16),
+                      const SizedBox(width: AppSpacing.lg),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              selectedDate != null
-                                  ? _dobController.text
-                                  : 'Tap to select date',
-                              style: TextStyle(
-                                fontSize: 18,
-                                fontWeight: FontWeight.w600,
-                                color: selectedDate != null
-                                    ? Colors.black
-                                    : Colors.grey[500],
+                              selected == null
+                                  ? 'Choose your date of birth'
+                                  : _format(selected),
+                              style: context.text.titleMedium?.copyWith(
+                                color: selected == null
+                                    ? context.patra.textSecondary
+                                    : null,
                               ),
                             ),
                             if (age != null) ...[
-                              const SizedBox(height: 4),
+                              const SizedBox(height: AppSpacing.xxs),
                               Text(
-                                'Age: $age years',
-                                style: TextStyle(
-                                    fontSize: 14, color: Colors.grey[600]),
+                                'You\'re $age',
+                                style: context.text.bodyMedium?.copyWith(
+                                    color: context.patra.textSecondary),
                               ),
                             ],
                           ],
                         ),
                       ),
-                      Icon(Icons.calendar_today,
-                          color: Colors.grey[400], size: 20),
+                      Icon(Icons.edit_calendar_outlined,
+                          color: context.patra.textTertiary),
                     ],
                   ),
                 ),
               ),
             ),
           ),
-
-          const SizedBox(height: 20),
-          Row(
-            children: [
-              Icon(Icons.info_outline, color: Colors.grey[600], size: 18),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'You must be 18 or older to use Patra.',
-                  style: TextStyle(color: Colors.grey[600], fontSize: 14),
-                ),
-              ),
-            ],
+          const SizedBox(height: AppSpacing.lg),
+          const SignupNote(
+            text: 'You must be ${ProfileUtils.minimumAge} or older to use '
+                'Patra.',
           ),
         ],
       ),

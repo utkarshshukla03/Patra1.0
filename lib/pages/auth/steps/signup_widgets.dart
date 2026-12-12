@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../../theme/theme.dart';
+import '../../../widgets/ui/ui.dart';
+
 /// The sign-up journey as the user sees it, numbered as one flow:
-///   1 account (email + password) -> 2 verify code -> 3..9 profile steps.
+///   1 account (email + password) -> 2 verify email -> 3..9 profile steps.
 class SignupSteps {
   static const int total = 9;
   static const int createAccount = 1;
@@ -11,7 +14,28 @@ class SignupSteps {
   static const int firstProfileStep = 3;
 }
 
-/// Progress bar + "Step x of y" shown at the top of every sign-up screen.
+/// Widest the sign-up and login forms get on tablets and the web.
+const double kAuthMaxWidth = 480;
+
+/// Centres [child] and caps its width at [kAuthMaxWidth].
+class AuthWidth extends StatelessWidget {
+  final Widget child;
+
+  const AuthWidth({super.key, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: kAuthMaxWidth),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Progress bar + "Step x of y" shown at the top of every sign-up screen,
+/// with an optional action on the right ("Sign out").
 class SignupProgressHeader extends StatelessWidget {
   final int step; // 1-based
   final int totalSteps;
@@ -28,63 +52,58 @@ class SignupProgressHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(25, 16, 25, 8),
-      child: Column(
-        children: [
-          Semantics(
-            label: 'Step $step of $totalSteps',
-            child: Row(
-              children: List.generate(totalSteps, (index) {
-                final isDone = index < step;
-                return Expanded(
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 2),
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: isDone
-                          ? (index == step - 1
-                              ? Colors.pink
-                              : Colors.pink.withOpacity(0.7))
-                          : Colors.grey.withOpacity(0.3),
-                      borderRadius: BorderRadius.circular(2),
+    final colors = context.colors;
+    return AuthWidth(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+            AppSpacing.screen, AppSpacing.md, AppSpacing.screen, 0),
+        child: Column(
+          children: [
+            Semantics(
+              label: 'Step $step of $totalSteps',
+              child: Row(
+                children: [
+                  for (var i = 0; i < totalSteps; i++)
+                    Expanded(
+                      child: AnimatedContainer(
+                        duration: AppDurations.normal,
+                        margin: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xxs),
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color:
+                              i < step ? colors.primary : colors.outlineVariant,
+                          borderRadius: AppRadius.pillAll,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            SizedBox(
+              height: AppSizes.minTapTarget,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: ExcludeSemantics(
+                      child: Text(
+                        'Step $step of $totalSteps',
+                        style: context.text.labelMedium
+                            ?.copyWith(color: context.patra.textSecondary),
+                      ),
                     ),
                   ),
-                );
-              }),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              ExcludeSemantics(
-                child: Text(
-                  'Step $step of $totalSteps',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.grey[600],
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
+                  if (actionLabel != null && onAction != null)
+                    AppButton.text(
+                      label: actionLabel!,
+                      size: AppButtonSize.small,
+                      onPressed: onAction,
+                    ),
+                ],
               ),
-              if (actionLabel != null && onAction != null)
-                TextButton(
-                  onPressed: onAction,
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.grey[600],
-                    backgroundColor: Colors.grey.withOpacity(0.1),
-                    minimumSize: const Size(0, 32),
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    shape: const StadiumBorder(),
-                  ),
-                  child: Text(actionLabel!),
-                )
-              else
-                const SizedBox(height: 32),
-            ],
-          ),
-        ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -92,7 +111,7 @@ class SignupProgressHeader extends StatelessWidget {
 
 /// Page body: [child] scrolls when it doesn't fit (small phones, keyboard)
 /// while [actions] stay pinned at the bottom, so the main button is always
-/// visible. When the content is short it fills the space above the actions.
+/// visible.
 class SignupStepBody extends StatelessWidget {
   final Widget child;
   final Widget? actions;
@@ -101,45 +120,49 @@ class SignupStepBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Expanded(
-          child: LayoutBuilder(
-            builder: (context, constraints) => SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 25),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                child: IntrinsicHeight(child: child),
-              ),
+    return AuthWidth(
+      child: Column(
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.screen, 0, AppSpacing.screen, AppSpacing.lg),
+              child: child,
             ),
           ),
-        ),
-        if (actions != null)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 25),
-            child: actions,
-          ),
-      ],
+          if (actions != null)
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppSpacing.screen),
+              child: actions,
+            ),
+        ],
+      ),
     );
   }
 }
 
-/// Back arrow used at the top of every step.
+/// Back arrow at the top of every step. A 48px target, aligned with the
+/// text below it.
 class SignupBackButton extends StatelessWidget {
-  final VoidCallback onPressed;
+  /// Null disables it (e.g. while saving).
+  final VoidCallback? onPressed;
 
   const SignupBackButton({super.key, required this.onPressed});
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(top: 8),
-      child: IconButton(
-        onPressed: onPressed,
-        tooltip: 'Back',
-        padding: EdgeInsets.zero,
-        alignment: Alignment.centerLeft,
-        icon: Icon(Icons.arrow_back_ios, color: Colors.grey[600], size: 24),
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Transform.translate(
+        // Line the icon up with the heading instead of the tap area.
+        offset: const Offset(-AppSpacing.md, 0),
+        child: IconButton(
+          onPressed: onPressed,
+          tooltip: 'Back',
+          icon: const Icon(Icons.arrow_back_rounded),
+        ),
       ),
     );
   }
@@ -149,13 +172,15 @@ class SignupBackButton extends StatelessWidget {
 class SignupHeading extends StatelessWidget {
   final String title;
   final String? subtitle;
-  final Color? subtitleColor;
+
+  /// Highlights the subtitle, e.g. "3/10 selected".
+  final bool emphasizeSubtitle;
 
   const SignupHeading({
     super.key,
     required this.title,
     this.subtitle,
-    this.subtitleColor,
+    this.emphasizeSubtitle = false,
   });
 
   @override
@@ -163,23 +188,22 @@ class SignupHeading extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          title,
-          style: TextStyle(
-            fontSize: 30,
-            fontWeight: FontWeight.bold,
-            color: Colors.grey[800],
-            height: 1.25,
-          ),
+        Semantics(
+          header: true,
+          child: Text(title, style: context.text.headlineMedium),
         ),
         if (subtitle != null) ...[
-          const SizedBox(height: 12),
-          Text(
-            subtitle!,
-            style: TextStyle(
-              fontSize: 16,
-              color: subtitleColor ?? Colors.grey[600],
-              height: 1.4,
+          const SizedBox(height: AppSpacing.sm),
+          Semantics(
+            liveRegion: emphasizeSubtitle,
+            child: Text(
+              subtitle!,
+              style: context.text.bodyLarge?.copyWith(
+                color: emphasizeSubtitle
+                    ? context.colors.primary
+                    : context.patra.textSecondary,
+                fontWeight: emphasizeSubtitle ? FontWeight.w600 : null,
+              ),
             ),
           ),
         ],
@@ -188,7 +212,49 @@ class SignupHeading extends StatelessWidget {
   }
 }
 
-/// Main call-to-action (pink gradient). Disabled when [onPressed] is null.
+/// A short note with an icon, e.g. "You must be 18 or older".
+class SignupNote extends StatelessWidget {
+  final IconData icon;
+  final String text;
+
+  /// Soft pink box instead of plain text, for tips.
+  final bool boxed;
+
+  const SignupNote({
+    super.key,
+    required this.text,
+    this.icon = Icons.info_outline_rounded,
+    this.boxed = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    final fg = boxed ? colors.onPrimaryContainer : context.patra.textSecondary;
+    final row = Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 20, color: boxed ? colors.primary : fg),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child:
+              Text(text, style: context.text.bodyMedium?.copyWith(color: fg)),
+        ),
+      ],
+    );
+    if (!boxed) return row;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      decoration: BoxDecoration(
+        color: colors.primaryContainer,
+        borderRadius: AppRadius.mdAll,
+      ),
+      child: row,
+    );
+  }
+}
+
+/// Main call-to-action. Disabled when [onPressed] is null.
 class SignupPrimaryButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
@@ -205,74 +271,12 @@ class SignupPrimaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final enabled = onPressed != null && !isLoading;
-    return Semantics(
-      button: true,
-      enabled: enabled,
+    return AppButton(
       label: label,
-      child: Material(
-        color: Colors.transparent,
-        child: Ink(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: enabled
-                  ? [Colors.pink, Colors.pink.shade700]
-                  : [Colors.grey.shade300, Colors.grey.shade400],
-            ),
-            borderRadius: BorderRadius.circular(20),
-            boxShadow: enabled
-                ? [
-                    BoxShadow(
-                      color: Colors.pink.withOpacity(0.3),
-                      spreadRadius: 1,
-                      blurRadius: 10,
-                      offset: const Offset(0, 3),
-                    ),
-                  ]
-                : null,
-          ),
-          child: InkWell(
-            onTap: enabled ? onPressed : null,
-            borderRadius: BorderRadius.circular(20),
-            child: SizedBox(
-              height: 56,
-              child: Center(
-                child: isLoading
-                    ? const SizedBox(
-                        height: 22,
-                        width: 22,
-                        child: CircularProgressIndicator(
-                            color: Colors.white, strokeWidth: 2),
-                      )
-                    : ExcludeSemantics(
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              label,
-                              style: TextStyle(
-                                color:
-                                    enabled ? Colors.white : Colors.grey[600],
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                            if (icon != null) ...[
-                              const SizedBox(width: 8),
-                              Icon(icon,
-                                  size: 20,
-                                  color: enabled
-                                      ? Colors.white
-                                      : Colors.grey[600]),
-                            ],
-                          ],
-                        ),
-                      ),
-              ),
-            ),
-          ),
-        ),
-      ),
+      icon: icon,
+      isLoading: isLoading,
+      expand: true,
+      onPressed: onPressed,
     );
   }
 }
@@ -290,22 +294,10 @@ class SignupSecondaryButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      height: 56,
-      child: OutlinedButton(
-        onPressed: onPressed,
-        style: OutlinedButton.styleFrom(
-          foregroundColor: Colors.grey[700],
-          side: BorderSide(color: Colors.grey.withOpacity(0.4)),
-          shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        ),
-        child: Text(
-          label,
-          maxLines: 1,
-          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-        ),
-      ),
+    return AppButton.secondary(
+      label: label,
+      expand: true,
+      onPressed: onPressed,
     );
   }
 }
@@ -321,16 +313,71 @@ class SignupActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.only(top: 12, bottom: 20),
+      padding: const EdgeInsets.only(top: AppSpacing.md, bottom: AppSpacing.lg),
       child: secondary == null
-          ? SizedBox(width: double.infinity, child: primary)
+          ? primary
           : Row(
               children: [
                 Expanded(child: secondary!),
-                const SizedBox(width: 12),
+                const SizedBox(width: AppSpacing.md),
                 Expanded(flex: 2, child: primary),
               ],
             ),
+    );
+  }
+}
+
+/// A row of choice chips with even spacing.
+class SignupChipWrap extends StatelessWidget {
+  final List<Widget> children;
+
+  const SignupChipWrap({super.key, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return Wrap(
+      spacing: AppSpacing.sm,
+      runSpacing: AppSpacing.sm,
+      children: children,
+    );
+  }
+}
+
+/// A form-level error (connection, too many attempts) shown above the
+/// buttons and read out when it appears.
+class AuthErrorBanner extends StatelessWidget {
+  final String message;
+
+  const AuthErrorBanner({super.key, required this.message});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return Semantics(
+      liveRegion: true,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(AppSpacing.md),
+        decoration: BoxDecoration(
+          color: colors.errorContainer,
+          borderRadius: AppRadius.mdAll,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.error_outline_rounded,
+                size: 20, color: colors.onErrorContainer),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Text(
+                message,
+                style: context.text.bodyMedium
+                    ?.copyWith(color: colors.onErrorContainer),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

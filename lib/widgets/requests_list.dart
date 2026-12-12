@@ -1,130 +1,65 @@
 import 'package:flutter/material.dart';
-import '../models/like_request.dart';
-import '../widgets/request_card.dart';
 
-class RequestsList extends StatefulWidget {
+import '../models/like_request.dart';
+import '../theme/theme.dart';
+import 'patra_nav_bar.dart';
+import 'request_card.dart';
+import 'ui/ui.dart';
+
+/// People who liked the current user and are waiting for an answer.
+///
+/// The list comes straight from `RequestsService.watchPendingRequests`:
+/// once someone is liked back, passed or blocked, the stream drops them, so
+/// this widget keeps no copy of its own.
+class RequestsList extends StatelessWidget {
   final List<LikeRequest> requests;
-  final Function(String requestId) onAccept;
-  final Function(String requestId) onDismiss;
+
+  /// Like back. Resolves to true when it went through.
+  final Future<bool> Function(LikeRequest request) onAccept;
+
+  /// Pass. Resolves to true when it went through.
+  final Future<bool> Function(LikeRequest request) onDismiss;
+
+  /// Switches to the swipe deck, offered when the list is empty.
+  final VoidCallback? onStartSwiping;
 
   const RequestsList({
     super.key,
     required this.requests,
     required this.onAccept,
     required this.onDismiss,
+    this.onStartSwiping,
   });
 
   @override
-  State<RequestsList> createState() => _RequestsListState();
-}
-
-class _RequestsListState extends State<RequestsList> {
-  late List<LikeRequest> _requests;
-
-  @override
-  void initState() {
-    super.initState();
-    _requests = List.from(widget.requests);
-  }
-
-  @override
-  void didUpdateWidget(covariant RequestsList oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    // Update the internal list when the parent provides new requests
-    if (widget.requests != oldWidget.requests) {
-      _requests = List.from(widget.requests);
-    }
-  }
-
-  // The parent shows the result and removes the request once it succeeds.
-  void _handleAccept(String requestId) {
-    widget.onAccept(requestId);
-  }
-
-  void _handleDismiss(String requestId) {
-    widget.onDismiss(requestId);
-    setState(() {
-      _requests.removeWhere((request) => request.id == requestId);
-    });
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (_requests.isEmpty) {
-      return _buildEmptyState();
+    if (requests.isEmpty) {
+      return AppEmptyState(
+        icon: Icons.favorite_border_rounded,
+        title: 'No likes yet',
+        message: 'When someone likes you, they show up here. Like them back '
+            'and it’s a match.',
+        actionLabel: onStartSwiping == null ? null : 'Start swiping',
+        onAction: onStartSwiping,
+      );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.only(top: 8, bottom: 100),
-      itemCount: _requests.length,
+    return ListView.separated(
+      padding: EdgeInsets.only(
+        top: AppSpacing.sm,
+        bottom: PatraNavBar.clearance(context),
+      ),
+      itemCount: requests.length,
+      separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.md),
       itemBuilder: (context, index) {
-        final request = _requests[index];
+        final request = requests[index];
         return RequestCard(
-          key: Key(request.id),
+          key: ValueKey(request.fromUserId),
           request: request,
-          onAccept: () => _handleAccept(request.id),
-          onDismiss: () => _handleDismiss(request.id),
+          onAccept: () => onAccept(request),
+          onDismiss: () => onDismiss(request),
         );
       },
-    );
-  }
-
-  Widget _buildEmptyState() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(32),
-            decoration: BoxDecoration(
-              color: Colors.grey.shade50,
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              Icons.favorite_border,
-              size: 64,
-              color: Colors.grey.shade400,
-            ),
-          ),
-          const SizedBox(height: 24),
-          Text(
-            'No requests yet',
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w600,
-              color: Colors.grey.shade700,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'When someone likes you,\ntheir request will appear here',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 16,
-              color: Colors.grey.shade500,
-              height: 1.4,
-            ),
-          ),
-          const SizedBox(height: 32),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Colors.pink.shade400, Colors.pink.shade600],
-              ),
-              borderRadius: BorderRadius.circular(25),
-            ),
-            child: const Text(
-              'Start swiping to get matches!',
-              style: TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w600,
-                fontSize: 16,
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 }

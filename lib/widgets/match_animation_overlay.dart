@@ -1,404 +1,377 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../theme/theme.dart';
 import '../utils/profile_utils.dart';
+import 'ui/ui.dart';
+import 'user_avatar.dart';
 
-class MatchAnimationOverlay extends StatefulWidget {
+/// What the user chose on the match screen.
+enum MatchCelebrationAction { sendMessage, keepSwiping }
+
+/// Shows the "It's a match!" screen and waits for the user to choose.
+/// Back counts as "Keep swiping".
+Future<MatchCelebrationAction> showMatchCelebration(
+  BuildContext context, {
+  required Map<String, dynamic> currentUserData,
+  required Map<String, dynamic> matchedUserData,
+}) async {
+  final result = await Navigator.of(context, rootNavigator: true).push(
+    MatchCelebration.route(
+      context,
+      currentUserData: currentUserData,
+      matchedUserData: matchedUserData,
+    ),
+  );
+  return result ?? MatchCelebrationAction.keepSwiping;
+}
+
+/// Full-screen "It's a match!" moment: both photos, who matched, and the
+/// next step (send a message, or keep swiping).
+///
+/// It stays until the user chooses, so there's time to read it with a
+/// screen reader or large text. With reduce motion on, it appears without
+/// the entrance animation.
+class MatchCelebration extends StatefulWidget {
+  /// The signed-in user's profile snapshot ({name, photo}).
   final Map<String, dynamic> currentUserData;
-  final Map<String, dynamic> matchedUserData;
-  final VoidCallback onComplete;
 
-  const MatchAnimationOverlay({
+  /// The other person's profile snapshot ({name, photo}).
+  final Map<String, dynamic> matchedUserData;
+  final VoidCallback onSendMessage;
+  final VoidCallback onKeepSwiping;
+
+  const MatchCelebration({
     super.key,
     required this.currentUserData,
     required this.matchedUserData,
-    required this.onComplete,
+    required this.onSendMessage,
+    required this.onKeepSwiping,
   });
 
+  /// A route for [Navigator.push], completing with the user's choice (null
+  /// if it's removed without one). Keep it to remove the screen yourself,
+  /// for example on sign-out.
+  static RawDialogRoute<MatchCelebrationAction> route(
+    BuildContext context, {
+    required Map<String, dynamic> currentUserData,
+    required Map<String, dynamic> matchedUserData,
+  }) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return RawDialogRoute<MatchCelebrationAction>(
+      barrierDismissible: false,
+      barrierColor: Colors.transparent,
+      transitionDuration: reduceMotion ? Duration.zero : AppDurations.normal,
+      transitionBuilder: (context, animation, _, child) => FadeTransition(
+        opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+        child: child,
+      ),
+      pageBuilder: (context, _, __) => MatchCelebration(
+        currentUserData: currentUserData,
+        matchedUserData: matchedUserData,
+        onSendMessage: () =>
+            Navigator.of(context).pop(MatchCelebrationAction.sendMessage),
+        onKeepSwiping: () =>
+            Navigator.of(context).pop(MatchCelebrationAction.keepSwiping),
+      ),
+    );
+  }
+
   @override
-  State<MatchAnimationOverlay> createState() => _MatchAnimationOverlayState();
+  State<MatchCelebration> createState() => _MatchCelebrationState();
 }
 
-class _MatchAnimationOverlayState extends State<MatchAnimationOverlay>
-    with TickerProviderStateMixin {
-  late AnimationController _slideController;
-  late AnimationController _heartController;
-  late AnimationController _textController;
-  late AnimationController _backgroundController;
-
-  late Animation<Offset> _leftSlideAnimation;
-  late Animation<Offset> _rightSlideAnimation;
-  late Animation<double> _heartScaleAnimation;
-  late Animation<double> _textFadeAnimation;
-  late Animation<double> _backgroundFadeAnimation;
-
-  bool _completed = false;
-
-  // Tap and the auto-close timer can both fire; only complete once.
-  void _complete() {
-    if (_completed) return;
-    _completed = true;
-    widget.onComplete();
-  }
+class _MatchCelebrationState extends State<MatchCelebration>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _entrance = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 900),
+  );
 
   @override
   void initState() {
     super.initState();
-
-    // Initialize animation controllers
-    _slideController = AnimationController(
-      duration: const Duration(milliseconds: 1200),
-      vsync: this,
-    );
-
-    _heartController = AnimationController(
-      duration: const Duration(milliseconds: 800),
-      vsync: this,
-    );
-
-    _textController = AnimationController(
-      duration: const Duration(milliseconds: 600),
-      vsync: this,
-    );
-
-    _backgroundController = AnimationController(
-      duration: const Duration(milliseconds: 500),
-      vsync: this,
-    );
-
-    // Setup animations
-    _leftSlideAnimation = Tween<Offset>(
-      begin: const Offset(-1.5, 0),
-      end: const Offset(-0.15, 0),
-    ).animate(CurvedAnimation(
-      parent: _slideController,
-      curve: const Interval(0.0, 0.8, curve: Curves.elasticOut),
-    ));
-
-    _rightSlideAnimation = Tween<Offset>(
-      begin: const Offset(1.5, 0),
-      end: const Offset(0.15, 0),
-    ).animate(CurvedAnimation(
-      parent: _slideController,
-      curve: const Interval(0.0, 0.8, curve: Curves.elasticOut),
-    ));
-
-    _heartScaleAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _heartController,
-        curve: const Interval(0.0, 1.0, curve: Curves.elasticOut),
-      ),
-    );
-
-    _textFadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _textController,
-        curve: Curves.easeInOut,
-      ),
-    );
-
-    _backgroundFadeAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _backgroundController,
-        curve: Curves.easeInOut,
-      ),
-    );
-
-    // Start animation sequence
-    _startAnimationSequence();
+    HapticFeedback.mediumImpact();
   }
 
-  void _startAnimationSequence() async {
-    // Haptic feedback
-    HapticFeedback.mediumImpact();
-
-    // Start background fade
-    _backgroundController.forward();
-
-    await Future.delayed(const Duration(milliseconds: 200));
-    if (!mounted || _completed) return;
-
-    // Start slide animations
-    _slideController.forward();
-
-    await Future.delayed(const Duration(milliseconds: 600));
-    if (!mounted || _completed) return;
-
-    // Start heart animation
-    _heartController.forward();
-    HapticFeedback.lightImpact();
-
-    await Future.delayed(const Duration(milliseconds: 300));
-    if (!mounted || _completed) return;
-
-    // Start text animation
-    _textController.forward();
-
-    // Auto close after 3 seconds
-    await Future.delayed(const Duration(milliseconds: 2500));
-    if (!mounted) return;
-    _complete();
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _entrance.value = 1;
+    } else if (!_entrance.isAnimating && _entrance.value == 0) {
+      _entrance.forward();
+    }
   }
 
   @override
   void dispose() {
-    _slideController.dispose();
-    _heartController.dispose();
-    _textController.dispose();
-    _backgroundController.dispose();
+    _entrance.dispose();
     super.dispose();
   }
 
+  Animation<double> _interval(double begin, double end, Curve curve) =>
+      CurvedAnimation(
+        parent: _entrance,
+        curve: Interval(begin, end, curve: curve),
+      );
+
   @override
   Widget build(BuildContext context) {
-    // The overlay lives in an OverlayEntry without a Material ancestor.
+    final rawName = ProfileUtils.snapshotName(widget.matchedUserData);
+    final name = rawName == 'Unknown' ? null : rawName;
+    final subtitle = name == null
+        ? 'You both liked each other.'
+        : 'You and $name liked each other.';
+
+    final avatars = _interval(0, 0.6, Curves.easeOutBack);
+    final heart = _interval(0.35, 0.8, Curves.easeOutBack);
+    final text = _interval(0.5, 1, Curves.easeOut);
+
+    // White buttons with brand text on the brand background.
+    final buttonTheme = context.theme.copyWith(
+      colorScheme: context.colors.copyWith(
+        primary: Colors.white,
+        onPrimary: AppColors.brand,
+      ),
+    );
+
     return Material(
       type: MaterialType.transparency,
-      child: GestureDetector(
-      onTap: _complete,
-      child: AnimatedBuilder(
-        animation: _backgroundController,
-        builder: (context, child) {
-          return Container(
-            color:
-                Colors.black.withOpacity(0.9 * _backgroundFadeAnimation.value),
-            child: Stack(
-              children: [
-                // Gradient background
-                Container(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [
-                        Colors.pink
-                            .withOpacity(0.3 * _backgroundFadeAnimation.value),
-                        Colors.purple
-                            .withOpacity(0.3 * _backgroundFadeAnimation.value),
-                        Colors.deepPurple
-                            .withOpacity(0.3 * _backgroundFadeAnimation.value),
-                      ],
+      child: DecoratedBox(
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [AppColors.brandDeep, AppColors.brand],
+          ),
+        ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            IgnorePointer(
+              child: ExcludeSemantics(child: _FloatingHearts(_entrance)),
+            ),
+            SafeArea(
+              child: LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.screen,
+                    vertical: AppSpacing.xl,
+                  ),
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight - AppSpacing.xl * 2,
+                    ),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 400),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ExcludeSemantics(
+                              child: _Avatars(
+                                myPhoto: ProfileUtils.snapshotPhoto(
+                                    widget.currentUserData),
+                                theirPhoto: ProfileUtils.snapshotPhoto(
+                                    widget.matchedUserData),
+                                slide: avatars,
+                                heart: heart,
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.xxl),
+                            FadeTransition(
+                              opacity: text,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Semantics(
+                                    header: true,
+                                    namesRoute: true,
+                                    child: Text(
+                                      'It\'s a match!',
+                                      textAlign: TextAlign.center,
+                                      style:
+                                          context.text.displaySmall?.copyWith(
+                                        color: Colors.white,
+                                        fontSize: 40,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.sm),
+                                  Text(
+                                    subtitle,
+                                    textAlign: TextAlign.center,
+                                    style: context.text.bodyLarge?.copyWith(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.92),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: AppSpacing.xxl),
+                            Theme(
+                              data: buttonTheme,
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  AppButton(
+                                    label: 'Send a message',
+                                    icon: Icons.chat_bubble_rounded,
+                                    expand: true,
+                                    onPressed: widget.onSendMessage,
+                                  ),
+                                  const SizedBox(height: AppSpacing.sm),
+                                  AppButton.text(
+                                    label: 'Keep swiping',
+                                    expand: true,
+                                    onPressed: widget.onKeepSwiping,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
 
-                // Floating hearts background
-                ...List.generate(12, (index) => _buildFloatingHeart(index)),
+/// Both photos sliding in from the sides and overlapping, with a heart
+/// between them.
+class _Avatars extends StatelessWidget {
+  static const double _radius = 56;
+  static const double _ring = 4;
+  static const double _overlap = 28;
+  static const double _heartSize = 52;
 
-                // Main content
+  final String myPhoto;
+  final String theirPhoto;
+  final Animation<double> slide;
+  final Animation<double> heart;
+
+  const _Avatars({
+    required this.myPhoto,
+    required this.theirPhoto,
+    required this.slide,
+    required this.heart,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const diameter = (_radius + _ring) * 2;
+    return Center(
+      child: SizedBox(
+        width: diameter * 2 - _overlap,
+        height: diameter,
+        child: AnimatedBuilder(
+          animation: Listenable.merge([slide, heart]),
+          builder: (context, _) {
+            final t = slide.value;
+            final away = (1 - t) * 60;
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  child: _photo(myPhoto, dx: -away, turns: -0.02 * t),
+                ),
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  child: _photo(theirPhoto, dx: away, turns: 0.02 * t),
+                ),
                 Center(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      // Profile images
-                      Stack(
-                        alignment: Alignment.center,
-                        children: [
-                          // Left profile (current user)
-                          AnimatedBuilder(
-                            animation: _leftSlideAnimation,
-                            builder: (context, child) {
-                              return Transform.translate(
-                                offset: Offset(
-                                  _leftSlideAnimation.value.dx *
-                                      MediaQuery.of(context).size.width,
-                                  _leftSlideAnimation.value.dy *
-                                      MediaQuery.of(context).size.height,
-                                ),
-                                child: _buildProfileImage(
-                                  ProfileUtils.snapshotPhoto(widget.currentUserData),
-                                  'You',
-                                  isLeft: true,
-                                ),
-                              );
-                            },
-                          ),
-
-                          // Right profile (matched user)
-                          AnimatedBuilder(
-                            animation: _rightSlideAnimation,
-                            builder: (context, child) {
-                              return Transform.translate(
-                                offset: Offset(
-                                  _rightSlideAnimation.value.dx *
-                                      MediaQuery.of(context).size.width,
-                                  _rightSlideAnimation.value.dy *
-                                      MediaQuery.of(context).size.height,
-                                ),
-                                child: _buildProfileImage(
-                                  ProfileUtils.snapshotPhoto(widget.matchedUserData),
-                                  ProfileUtils.snapshotName(widget.matchedUserData),
-                                  isLeft: false,
-                                ),
-                              );
-                            },
-                          ),
-
-                          // Center heart
-                          AnimatedBuilder(
-                            animation: _heartScaleAnimation,
-                            builder: (context, child) {
-                              return Transform.scale(
-                                scale: _heartScaleAnimation.value,
-                                child: Container(
-                                  width: 80,
-                                  height: 80,
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    shape: BoxShape.circle,
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.pink.withOpacity(0.5),
-                                        blurRadius: 20,
-                                        spreadRadius: 5,
-                                      ),
-                                    ],
-                                  ),
-                                  child: const Icon(
-                                    Icons.favorite,
-                                    color: Colors.pink,
-                                    size: 40,
-                                  ),
-                                ),
-                              );
-                            },
-                          ),
-                        ],
+                  child: Transform.scale(
+                    scale: heart.value,
+                    child: Container(
+                      width: _heartSize,
+                      height: _heartSize,
+                      decoration: const BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                        boxShadow: AppShadows.floating,
                       ),
-
-                      const SizedBox(height: 60),
-
-                      // Match text
-                      AnimatedBuilder(
-                        animation: _textFadeAnimation,
-                        builder: (context, child) {
-                          return Opacity(
-                            opacity: _textFadeAnimation.value,
-                            child: Column(
-                              children: [
-                                Text(
-                                  "It's a Match!",
-                                  style: TextStyle(
-                                    fontSize: 48,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.white,
-                                    shadows: [
-                                      Shadow(
-                                        color: Colors.black.withOpacity(0.5),
-                                        blurRadius: 10,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 16),
-                                Text(
-                                  "You and ${ProfileUtils.snapshotName(widget.matchedUserData)} liked each other",
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    fontSize: 18,
-                                    color: Colors.white.withOpacity(0.9),
-                                    shadows: [
-                                      Shadow(
-                                        color: Colors.black.withOpacity(0.5),
-                                        blurRadius: 5,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(height: 40),
-                                Text(
-                                  "Tap anywhere to continue",
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    color: Colors.white.withOpacity(0.7),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
+                      child: const Icon(
+                        Icons.favorite_rounded,
+                        color: AppColors.brandBright,
+                        size: 28,
                       ),
-                    ],
+                    ),
                   ),
                 ),
               ],
-            ),
-          );
-        },
+            );
+          },
+        ),
       ),
-    ),
     );
   }
 
-  Widget _buildProfileImage(String imageUrl, String name,
-      {required bool isLeft}) {
-    return Column(
-      children: [
-        Container(
-          width: 120,
-          height: 120,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(color: Colors.white, width: 4),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.3),
-                blurRadius: 15,
-                offset: const Offset(0, 5),
-              ),
-            ],
-          ),
-          child: ClipOval(
-            child: imageUrl.isNotEmpty
-                ? Image.network(
-                    imageUrl,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => _placeholderAvatar(),
-                  )
-                : _placeholderAvatar(),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          name,
-          style: const TextStyle(
-            color: Colors.white,
-            fontSize: 16,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _placeholderAvatar() {
-    return Container(
-      color: Colors.pink.shade100,
-      child: Icon(Icons.person, size: 60, color: Colors.pink.shade300),
-    );
-  }
-
-  Widget _buildFloatingHeart(int index) {
-    final random = (index * 37) % 100;
-    final size = 20.0 + (random % 15);
-    final left = (random * 3.7) % 100;
-
-    return AnimatedBuilder(
-      animation: _heartController,
-      builder: (context, child) {
-        return Positioned(
-          left: MediaQuery.of(context).size.width * left / 100,
-          top: MediaQuery.of(context).size.height * 0.2 +
-              (MediaQuery.of(context).size.height *
-                  0.6 *
-                  (1 - _heartController.value)),
-          child: Opacity(
-            opacity: _heartController.value * 0.6,
-            child: Icon(
-              Icons.favorite,
-              color: Colors.pink.shade200,
-              size: size,
+  Widget _photo(String url, {required double dx, required double turns}) {
+    return Opacity(
+      opacity: slide.value.clamp(0.0, 1.0),
+      child: Transform.translate(
+        offset: Offset(dx, 0),
+        child: Transform.rotate(
+          angle: turns * 2 * 3.141592653589793,
+          child: Container(
+            padding: const EdgeInsets.all(_ring),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              boxShadow: AppShadows.floating,
             ),
+            child: UserAvatar(photoUrl: url, radius: _radius),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Soft hearts that drift up once during the entrance, then stay put.
+class _FloatingHearts extends StatelessWidget {
+  final Animation<double> progress;
+
+  const _FloatingHearts(this.progress);
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final h = constraints.maxHeight;
+        return AnimatedBuilder(
+          animation: progress,
+          builder: (context, _) {
+            final t = Curves.easeOut.transform(progress.value);
+            return Stack(
+              children: [
+                for (var i = 0; i < 10; i++)
+                  Positioned(
+                    left: w * (((i * 37) % 100) / 100) - 12,
+                    top: h * (0.08 + 0.09 * i) + (1 - t) * h * 0.25,
+                    child: Icon(
+                      Icons.favorite_rounded,
+                      size: 18.0 + (i * 7) % 16,
+                      color: Colors.white.withValues(alpha: 0.12 * t),
+                    ),
+                  ),
+              ],
+            );
+          },
         );
       },
     );

@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../theme/theme.dart';
 import '../widgets/story_glass.dart';
+import '../widgets/ui/ui.dart';
 import 'story_edit_page.dart';
 
 enum _CameraStatus { loading, ready, error }
@@ -225,9 +227,7 @@ class _StoryCameraPageState extends State<StoryCameraPage>
       if (mounted) setState(() => _flashMode = next);
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Flash isn\'t available on this camera')),
-      );
+      AppSnackbar.show(context, 'Flash isn\'t available on this camera');
     }
   }
 
@@ -348,9 +348,7 @@ class _StoryCameraPageState extends State<StoryCameraPage>
     } catch (e) {
       debugPrint('Error taking picture: $e');
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not take the photo. Try again.')),
-      );
+      AppSnackbar.error(context, 'Couldn\'t take the photo. Try again.');
     } finally {
       if (mounted) setState(() => _isCapturing = false);
     }
@@ -417,7 +415,7 @@ class _StoryCameraPageState extends State<StoryCameraPage>
         return Stack(
           fit: StackFit.expand,
           children: [
-            Container(color: const Color(0xFF111118)),
+            const ColoredBox(color: storyCanvas),
 
             if (_isReady)
               GestureDetector(
@@ -695,39 +693,20 @@ class _StoryCameraPageState extends State<StoryCameraPage>
                   color: Colors.white70, fontSize: 14, height: 1.4),
             ),
             const SizedBox(height: 24),
-            Row(
-              mainAxisSize: MainAxisSize.min,
+            Wrap(
+              alignment: WrapAlignment.center,
+              spacing: AppSpacing.md,
+              runSpacing: AppSpacing.md,
               children: [
-                TextButton(
+                StoryPillButton(
+                  label: 'Try again',
                   onPressed: () => _startCamera(_camera),
-                  style: TextButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    backgroundColor: Colors.white.withValues(alpha: 0.12),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 18, vertical: 12),
-                    shape: const StadiumBorder(),
-                  ),
-                  child: const Text('Try again',
-                      style: TextStyle(fontWeight: FontWeight.w600)),
                 ),
-                const SizedBox(width: 10),
-                GestureDetector(
-                  onTap: _pickFromGallery,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 18, vertical: 12),
-                    decoration: BoxDecoration(
-                      gradient: storyGradient,
-                      borderRadius: BorderRadius.circular(24),
-                    ),
-                    child: const Text(
-                      'Choose a photo',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
+                StoryPillButton(
+                  label: 'Choose a photo',
+                  icon: Icons.photo_library_outlined,
+                  primary: true,
+                  onPressed: _pickFromGallery,
                 ),
               ],
             ),
@@ -748,19 +727,25 @@ class _StoryCameraPageState extends State<StoryCameraPage>
           // Gallery
           Tooltip(
             message: 'Choose from gallery',
-            child: GestureDetector(
-              onTap: _pickFromGallery,
-              child: Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.1),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.5), width: 1.5),
+            excludeFromSemantics: true,
+            child: Semantics(
+              button: true,
+              label: 'Choose from gallery',
+              excludeSemantics: true,
+              child: GestureDetector(
+                onTap: _pickFromGallery,
+                child: Container(
+                  width: 52,
+                  height: 52,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.5), width: 1.5),
+                  ),
+                  child: const Icon(Icons.photo_library_outlined,
+                      color: Colors.white, size: 24),
                 ),
-                child: const Icon(Icons.photo_library_outlined,
-                    color: Colors.white, size: 24),
               ),
             ),
           ),
@@ -794,7 +779,9 @@ class _StoryCameraPageState extends State<StoryCameraPage>
 
     return Semantics(
       button: true,
+      enabled: enabled || counting,
       label: counting ? 'Cancel timer' : 'Take photo',
+      excludeSemantics: true,
       child: GestureDetector(
         onTapDown: (_) => setState(() => _shutterPressed = true),
         onTapUp: (_) => setState(() => _shutterPressed = false),
@@ -812,7 +799,7 @@ class _StoryCameraPageState extends State<StoryCameraPage>
               gradient: storyGradient,
               boxShadow: [
                 BoxShadow(
-                  color: storyPurple.withValues(alpha: 0.5),
+                  color: storyAccent.withValues(alpha: 0.5),
                   blurRadius: 22,
                   offset: const Offset(0, 6),
                 ),
@@ -831,7 +818,7 @@ class _StoryCameraPageState extends State<StoryCameraPage>
                   width: counting ? 30 : (_shutterPressed ? 56 : 66),
                   height: counting ? 30 : (_shutterPressed ? 56 : 66),
                   decoration: BoxDecoration(
-                    color: counting ? const Color(0xFFFF7675) : Colors.white,
+                    color: counting ? AppColors.error : Colors.white,
                     borderRadius: BorderRadius.circular(counting ? 8 : 40),
                   ),
                   child: _isCapturing
@@ -839,7 +826,7 @@ class _StoryCameraPageState extends State<StoryCameraPage>
                           padding: EdgeInsets.all(20),
                           child: CircularProgressIndicator(
                             strokeWidth: 2.5,
-                            valueColor: AlwaysStoppedAnimation(storyPurple),
+                            valueColor: AlwaysStoppedAnimation(storyAccent),
                           ),
                         )
                       : null,

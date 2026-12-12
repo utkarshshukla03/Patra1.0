@@ -10,8 +10,10 @@ import '../models/story.dart';
 import '../models/story_map.dart';
 import '../services/discover_feed_service.dart';
 import '../services/story_service.dart';
+import '../theme/theme.dart';
 import '../widgets/campus_story_map.dart';
 import '../widgets/story_viewer.dart';
+import '../widgets/ui/ui.dart';
 import 'story_camera_page.dart';
 
 /// Full-screen campus map of stories shared in the last 24 hours.
@@ -30,8 +32,11 @@ class _CampusMapPageState extends State<CampusMapPage> {
   final MapController _mapController = MapController();
   StreamSubscription<List<Story>>? _subscription;
 
+  List<Story> _allStories = [];
+  final Set<String> _hidden = {};
   List<HeatPoint> _heatPoints = [];
   bool _loading = true;
+  bool _failed = false;
   bool _satellite = false;
   bool _locating = false;
   LatLng? _userLocation;
@@ -39,21 +44,38 @@ class _CampusMapPageState extends State<CampusMapPage> {
   @override
   void initState() {
     super.initState();
+    _hidden.addAll(widget.hiddenUserIds);
+    _subscribe();
+  }
+
+  void _subscribe() {
+    _subscription?.cancel();
     _subscription = StoryService.getStoriesForMap().listen(
       (stories) {
         if (!mounted) return;
+        _allStories = stories;
         setState(() {
-          _heatPoints = DiscoverFeedService.heatPoints([
-            for (final s in stories)
-              if (!widget.hiddenUserIds.contains(s.userId)) s,
-          ]);
+          _rebuildPoints();
           _loading = false;
+          _failed = false;
         });
       },
       onError: (_) {
-        if (mounted) setState(() => _loading = false);
+        if (mounted) {
+          setState(() {
+            _loading = false;
+            _failed = true;
+          });
+        }
       },
     );
+  }
+
+  void _rebuildPoints() {
+    _heatPoints = DiscoverFeedService.heatPoints([
+      for (final s in _allStories)
+        if (!_hidden.contains(s.userId)) s,
+    ]);
   }
 
   @override
@@ -74,7 +96,14 @@ class _CampusMapPageState extends State<CampusMapPage> {
     );
     Navigator.of(context).push(MaterialPageRoute(
       fullscreenDialog: true,
-      builder: (_) => StoryViewer(stories: point.stories),
+      builder: (_) => StoryViewer(
+        stories: point.stories,
+        // Blocked from the viewer: take their pins off the map.
+        onAuthorRemoved: () => setState(() {
+          _hidden.addAll(point.stories.map((s) => s.userId));
+          _rebuildPoints();
+        }),
+      ),
     ));
   }
 
@@ -113,7 +142,7 @@ class _CampusMapPageState extends State<CampusMapPage> {
       setState(() => _userLocation = here);
       _mapController.move(here, 16.5);
     } catch (_) {
-      _toast('Could not get your location. Try again.');
+      _toast('Couldn\'t get your location. Try again.');
     } finally {
       if (mounted) setState(() => _locating = false);
     }
@@ -127,15 +156,20 @@ class _CampusMapPageState extends State<CampusMapPage> {
   }
 
   void _toast(String message) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    if (mounted) AppSnackbar.show(context, message);
   }
 
   @override
   Widget build(BuildContext context) {
-    final topInset = MediaQuery.of(context).padding.top;
+    final colors = context.colors;
+    final subtitle = _loading
+        ? 'Loading stories…'
+        : _failed
+            ? 'Couldn\'t load stories'
+            : _storyCount == 0
+                ? 'No stories in the last 24 hours'
+                : '$_storyCount ${_storyCount == 1 ? 'story' : 'stories'} '
+                    'in the last 24 hours';
 
     return Scaffold(
       body: Stack(
@@ -149,120 +183,125 @@ class _CampusMapPageState extends State<CampusMapPage> {
               userLocation: _userLocation,
             ),
           ),
-
-          // Header: back, title, story count.
-          Positioned(
-            top: topInset + 12,
-            left: 16,
-            right: 16,
-            child: Row(
-              children: [
-                _RoundButton(
-                  icon: Icons.arrow_back_rounded,
-                  tooltip: 'Back',
-                  onTap: () => Navigator.of(context).pop(),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _GlassPill(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Text(
-                          'Campus map',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: Colors.black87,
+          SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  // Header: back, title, story count.
+                  Row(
+                    children: [
+                      _RoundButton(
+                        icon: Icons.arrow_back_rounded,
+                        tooltip: 'Back',
+                        onTap: () => Navigator.of(context).pop(),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: _MapCard(
+                          child: Semantics(
+                            header: true,
+                            liveRegion: true,
+                            label: 'Campus map. $subtitle',
+                            excludeSemantics: true,
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text('Campus map',
+                                    style: context.text.titleMedium),
+                                Text(
+                                  subtitle,
+                                  style: context.text.bodySmall?.copyWith(
+                                      color: context.patra.textSecondary),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
-                        Text(
-                          _loading
-                              ? 'Loading stories…'
-                              : _storyCount == 0
-                                  ? 'No stories in the last 24 hours'
-                                  : '$_storyCount ${_storyCount == 1 ? 'story' : 'stories'} in the last 24 hours',
-                          style: TextStyle(
-                            fontSize: 12,
-                            color: Colors.grey.shade700,
-                          ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  // Map controls.
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Column(
+                      children: [
+                        _RoundButton(
+                          icon: _satellite
+                              ? Icons.map_outlined
+                              : Icons.satellite_alt,
+                          tooltip: _satellite
+                              ? 'Show street map'
+                              : 'Show satellite map',
+                          onTap: _toggleSatellite,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        _RoundButton(
+                          icon: Icons.my_location_rounded,
+                          tooltip: 'Show my location',
+                          busy: _locating,
+                          onTap: _goToMyLocation,
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        _RoundButton(
+                          icon: Icons.school_rounded,
+                          tooltip: 'Back to campus',
+                          onTap: _recenter,
                         ),
                       ],
                     ),
                   ),
-                ),
-              ],
-            ),
-          ),
-
-          // Map controls.
-          Positioned(
-            right: 16,
-            top: topInset + 84,
-            child: Column(
-              children: [
-                _RoundButton(
-                  icon: _satellite ? Icons.map_outlined : Icons.satellite_alt,
-                  tooltip: _satellite ? 'Street map' : 'Satellite',
-                  onTap: _toggleSatellite,
-                ),
-                const SizedBox(height: 10),
-                _RoundButton(
-                  icon: Icons.my_location_rounded,
-                  tooltip: 'My location',
-                  busy: _locating,
-                  onTap: _goToMyLocation,
-                ),
-                const SizedBox(height: 10),
-                _RoundButton(
-                  icon: Icons.school_rounded,
-                  tooltip: 'Back to campus',
-                  onTap: _recenter,
-                ),
-              ],
-            ),
-          ),
-
-          // Empty state hint.
-          if (!_loading && _heatPoints.isEmpty)
-            Center(
-              child: _GlassPill(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.location_on_outlined,
-                        color: Colors.pink.shade400, size: 32),
-                    const SizedBox(height: 6),
-                    const Text(
-                      'Be the first to share a story\nfrom campus today',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontWeight: FontWeight.w600),
+                  const Spacer(),
+                  // Empty or error hint.
+                  if (!_loading && _heatPoints.isEmpty)
+                    Center(
+                      child: _MapCard(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _failed
+                                  ? Icons.wifi_off_rounded
+                                  : Icons.location_on_outlined,
+                              color: colors.primary,
+                              size: 32,
+                            ),
+                            const SizedBox(height: AppSpacing.sm),
+                            Text(
+                              _failed
+                                  ? 'Couldn\'t load stories'
+                                  : 'Be the first to share a story\n'
+                                      'from campus today',
+                              textAlign: TextAlign.center,
+                              style: context.text.titleSmall,
+                            ),
+                            if (_failed) ...[
+                              const SizedBox(height: AppSpacing.sm),
+                              AppButton.text(
+                                label: 'Try again',
+                                size: AppButtonSize.small,
+                                onPressed: () {
+                                  setState(() => _loading = true);
+                                  _subscribe();
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
                     ),
-                  ],
-                ),
-              ),
-            ),
-
-          // Add story.
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: MediaQuery.of(context).padding.bottom + 24,
-            child: Center(
-              child: FilledButton.icon(
-                onPressed: _addStory,
-                icon: const Icon(Icons.add_a_photo_rounded),
-                label: const Text('Share a story here'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.pink.shade700,
-                  foregroundColor: Colors.white,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-                  textStyle: const TextStyle(
-                      fontSize: 15, fontWeight: FontWeight.w600),
-                  elevation: 4,
-                ),
+                  const Spacer(),
+                  Center(
+                    child: AppButton(
+                      label: 'Share a story here',
+                      icon: Icons.add_a_photo_rounded,
+                      onPressed: _addStory,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
@@ -287,42 +326,47 @@ class _RoundButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Colors.white,
-      shape: const CircleBorder(),
-      elevation: 3,
-      shadowColor: Colors.black26,
+    final colors = context.colors;
+    return DecoratedBox(
+      decoration: const BoxDecoration(
+        shape: BoxShape.circle,
+        boxShadow: AppShadows.card,
+      ),
       child: IconButton(
         tooltip: tooltip,
         onPressed: busy ? null : onTap,
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(AppSizes.minTapTarget),
+          backgroundColor: colors.surface,
+          disabledBackgroundColor: colors.surface,
+          foregroundColor: colors.onSurface,
+        ),
         icon: busy
-            ? const SizedBox(
-                width: 20,
-                height: 20,
+            ? const SizedBox.square(
+                dimension: 20,
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
-            : Icon(icon, color: Colors.black87),
+            : Icon(icon),
       ),
     );
   }
 }
 
-class _GlassPill extends StatelessWidget {
+/// White rounded card floating over the map.
+class _MapCard extends StatelessWidget {
   final Widget child;
 
-  const _GlassPill({required this.child});
+  const _MapCard({required this.child});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.lg, vertical: AppSpacing.md),
       decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.94),
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: const [
-          BoxShadow(
-              color: Colors.black12, blurRadius: 10, offset: Offset(0, 3)),
-        ],
+        color: context.colors.surface.withValues(alpha: 0.96),
+        borderRadius: AppRadius.lgAll,
+        boxShadow: AppShadows.card,
       ),
       child: child,
     );

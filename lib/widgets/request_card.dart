@@ -1,15 +1,23 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import '../models/like_request.dart';
-import '../models/user.dart' as user_model;
-import '../pages/profile_modal.dart';
-import 'user_avatar.dart';
-import '../utils/firestore_logger.dart';
 
+import '../models/like_request.dart';
+import '../pages/profile_modal.dart';
+import '../theme/theme.dart';
+import '../utils/text_utils.dart';
+import '../utils/time_format.dart';
+import 'ui/ui.dart';
+import 'user_avatar.dart';
+
+/// One incoming like: who, when, and Pass / Like back. Tap the card to see
+/// the full profile (with the same two actions); the ⋯ menu reports or
+/// blocks without having to match first.
 class RequestCard extends StatefulWidget {
   final LikeRequest request;
-  final VoidCallback onAccept;
-  final VoidCallback onDismiss;
+
+  /// Resolve to true when the action went through; the list then drops
+  /// the card. On false the card stays and the buttons work again.
+  final Future<bool> Function() onAccept;
+  final Future<bool> Function() onDismiss;
 
   const RequestCard({
     super.key,
@@ -22,344 +30,156 @@ class RequestCard extends StatefulWidget {
   State<RequestCard> createState() => _RequestCardState();
 }
 
-class _RequestCardState extends State<RequestCard>
-    with SingleTickerProviderStateMixin {
-  late AnimationController _animationController;
-  late Animation<double> _slideAnimation;
-  late Animation<double> _fadeAnimation;
-  bool _isVisible = true;
+enum _Busy { none, accepting, dismissing }
 
-  @override
-  void initState() {
-    super.initState();
-    _animationController = AnimationController(
-      duration: const Duration(milliseconds: 300),
-      vsync: this,
+class _RequestCardState extends State<RequestCard> {
+  _Busy _busy = _Busy.none;
+
+  LikeRequest get _request => widget.request;
+  String get _name => TextUtils.formatUsername(_request.fromUserName);
+  bool get _isSuperLike => _request.type == RequestType.superlike;
+
+  Future<void> _run(_Busy kind, Future<bool> Function() action) async {
+    // One action at a time: a double tap must not like back twice.
+    if (_busy != _Busy.none) return;
+    setState(() => _busy = kind);
+    final ok = await action();
+    if (mounted && !ok) setState(() => _busy = _Busy.none);
+  }
+
+  void _accept() => _run(_Busy.accepting, widget.onAccept);
+  void _dismiss() => _run(_Busy.dismissing, widget.onDismiss);
+
+  void _openProfile() {
+    ProfileModal.showForUserId(
+      context,
+      _request.fromUserId,
+      onPass: _dismiss,
+      onLike: _accept,
+      likeLabel: 'Like back',
     );
-    _slideAnimation = Tween<double>(begin: 0, end: 1).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
-    );
-    _fadeAnimation = Tween<double>(begin: 0, end: 1).animate(
-      CurvedAnimation(parent: _animationController, curve: Curves.easeOut),
-    );
-    _animationController.forward();
-  }
-
-  @override
-  void dispose() {
-    _animationController.dispose();
-    super.dispose();
-  }
-
-  void _handleDismiss() async {
-    setState(() => _isVisible = false);
-    await _animationController.reverse();
-    widget.onDismiss();
-  }
-
-  void _handleAccept() async {
-    // Call the parent's accept handler which will create a match
-    // The parent (chat.dart) handles match creation and navigation
-    widget.onAccept();
-  }
-
-  Future<void> _viewProfile() async {
-    // Load the sender's current public profile so the modal shows all photos
-    // and details (the request itself only carries a small snapshot).
-    try {
-      final doc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(widget.request.fromUserId)
-          .loggedGet();
-      if (!mounted) return;
-      if (!doc.exists) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('This profile is no longer available')),
-        );
-        return;
-      }
-      showModalBottomSheet(
-        context: context,
-        isScrollControlled: true,
-        backgroundColor: Colors.transparent,
-        builder: (context) =>
-            ProfileModal(user: user_model.User.fromSnap(doc)),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not load profile. Try again.')),
-      );
-    }
-  }
-
-  String _getTimeAgo() {
-    final now = DateTime.now();
-    final difference = now.difference(widget.request.timestamp);
-
-    if (difference.inMinutes < 60) {
-      return '${difference.inMinutes}m ago';
-    } else if (difference.inHours < 24) {
-      return '${difference.inHours}h ago';
-    } else {
-      return '${difference.inDays}d ago';
-    }
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!_isVisible) return const SizedBox.shrink();
+    final colors = context.colors;
+    final patra = context.patra;
+    final text = context.text;
+    final age = _request.fromUserAge;
+    final bio = _request.fromUserBio.trim();
+    final busy = _busy != _Busy.none;
 
-    return AnimatedBuilder(
-      animation: _animationController,
-      builder: (context, child) {
-        return Transform.translate(
-          offset: Offset(0, 50 * (1 - _slideAnimation.value)),
-          child: Opacity(
-            opacity: _fadeAnimation.value,
-            child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.08),
-                    blurRadius: 20,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: _viewProfile,
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Header with request type badge
-                        Row(
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      child: Container(
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: AppRadius.lgAll,
+          border: Border.all(color: colors.outlineVariant),
+          boxShadow: AppShadows.card,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: AppRadius.lgAll,
+            onTap: _openProfile,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg, AppSpacing.lg, AppSpacing.xs, AppSpacing.lg),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Semantics(
+                        label: 'Open $_name’s profile',
+                        button: true,
+                        child: UserAvatar(
+                          photoUrl: _request.fromUserPhoto,
+                          radius: 28,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 6,
-                              ),
-                              decoration: BoxDecoration(
-                                color:
-                                    widget.request.type == RequestType.superlike
-                                        ? Colors.blue.shade50
-                                        : Colors.pink.shade50,
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(
-                                    widget.request.type == RequestType.superlike
-                                        ? Icons.star
-                                        : Icons.favorite,
-                                    size: 16,
-                                    color: widget.request.type ==
-                                            RequestType.superlike
-                                        ? Colors.blue.shade600
-                                        : Colors.pink.shade600,
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    widget.request.type == RequestType.superlike
-                                        ? 'Super Like'
-                                        : 'Like',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w600,
-                                      color: widget.request.type ==
-                                              RequestType.superlike
-                                          ? Colors.blue.shade600
-                                          : Colors.pink.shade600,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            const Spacer(),
                             Text(
-                              _getTimeAgo(),
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.grey.shade500,
-                              ),
+                              age == null ? _name : '$_name, $age',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: text.titleMedium,
+                            ),
+                            const SizedBox(height: AppSpacing.xs),
+                            Wrap(
+                              spacing: AppSpacing.sm,
+                              runSpacing: AppSpacing.xs,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (_isSuperLike) const AppBadge.superLike(),
+                                Text(
+                                  '${_isSuperLike ? 'Super liked' : 'Liked'} '
+                                  'you · ${TimeFormat.short(_request.timestamp)}',
+                                  style: text.bodySmall
+                                      ?.copyWith(color: patra.textTertiary),
+                                ),
+                              ],
                             ),
                           ],
                         ),
-                        const SizedBox(height: 16),
-
-                        // Profile section
-                        Row(
-                          children: [
-                            // Profile image
-                            UserAvatar(
-                              photoUrl: widget.request.fromUserPhoto,
-                              radius: 30,
-                            ),
-                            const SizedBox(width: 16),
-
-                            // Name, age, and bio
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          widget.request.fromUserName,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 18,
-                                            fontWeight: FontWeight.w700,
-                                          ),
-                                        ),
-                                      ),
-                                      if (widget.request.fromUserAge !=
-                                          null) ...[
-                                        const SizedBox(width: 8),
-                                        Text(
-                                          '${widget.request.fromUserAge}',
-                                          style: TextStyle(
-                                            fontSize: 16,
-                                            color: Colors.grey.shade600,
-                                          ),
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    widget.request.fromUserBio,
-                                    style: TextStyle(
-                                      fontSize: 14,
-                                      color: Colors.grey.shade700,
-                                      height: 1.3,
-                                    ),
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
+                      ),
+                      SafetyMenuButton(
+                        userId: _request.fromUserId,
+                        userName: _name,
+                      ),
+                    ],
+                  ),
+                  if (bio.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.md),
+                    Padding(
+                      padding: const EdgeInsets.only(right: AppSpacing.md),
+                      child: Text(
+                        bio,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: text.bodyMedium
+                            ?.copyWith(color: patra.textSecondary),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: AppSpacing.lg),
+                  Padding(
+                    padding: const EdgeInsets.only(right: AppSpacing.md),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: AppButton.secondary(
+                            label: 'Pass',
+                            expand: true,
+                            isLoading: _busy == _Busy.dismissing,
+                            onPressed: busy ? null : _dismiss,
+                          ),
                         ),
-
-                        const SizedBox(height: 20),
-
-                        // Action buttons
-                        Row(
-                          children: [
-                            // Dismiss button
-                            Expanded(
-                              child: Container(
-                                height: 48,
-                                decoration: BoxDecoration(
-                                  border: Border.all(
-                                    color: Colors.grey.shade300,
-                                    width: 1.5,
-                                  ),
-                                  borderRadius: BorderRadius.circular(24),
-                                ),
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(24),
-                                    onTap: _handleDismiss,
-                                    child: Center(
-                                      child: Text(
-                                        'Dismiss',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.grey.shade700,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                            const SizedBox(width: 12),
-
-                            // Accept button
-                            Expanded(
-                              child: Container(
-                                height: 48,
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    colors: [
-                                      Colors.pink.shade400,
-                                      Colors.pink.shade600,
-                                    ],
-                                  ),
-                                  borderRadius: BorderRadius.circular(24),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: Colors.pink.shade200,
-                                      blurRadius: 8,
-                                      offset: const Offset(0, 4),
-                                    ),
-                                  ],
-                                ),
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: InkWell(
-                                    borderRadius: BorderRadius.circular(24),
-                                    onTap: _handleAccept,
-                                    child: const Center(
-                                      child: Text(
-                                        'Like Back',
-                                        style: TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w600,
-                                          color: Colors.white,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 8),
-
-                        // View profile button
-                        Center(
-                          child: TextButton(
-                            onPressed: _viewProfile,
-                            child: Text(
-                              'View Profile',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w500,
-                                color: Colors.grey.shade600,
-                              ),
-                            ),
+                        const SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: AppButton(
+                            label: 'Like back',
+                            icon: Icons.favorite_rounded,
+                            expand: true,
+                            isLoading: _busy == _Busy.accepting,
+                            onPressed: busy ? null : _accept,
                           ),
                         ),
                       ],
                     ),
                   ),
-                ),
+                ],
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 }

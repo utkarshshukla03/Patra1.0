@@ -10,19 +10,23 @@ import 'steps/photosStepPage.dart';
 import 'steps/bioLocationStepPage.dart';
 import 'steps/signup_widgets.dart';
 import '../../services/profile_service.dart';
+import '../../theme/theme.dart';
+import '../../widgets/ui/ui.dart';
 
 /// Profile setup for a signed-in user with a verified email. Shown by
 /// AuthGate until the profile is complete, so an interrupted signup resumes
 /// here on the next login. Finishing it switches AuthGate to the main app.
 class MultiStepSignUpFlow extends StatefulWidget {
-  const MultiStepSignUpFlow({Key? key}) : super(key: key);
+  const MultiStepSignUpFlow({super.key});
 
   @override
   State<MultiStepSignUpFlow> createState() => _MultiStepSignUpFlowState();
 }
 
 class _MultiStepSignUpFlowState extends State<MultiStepSignUpFlow> {
+  // Page indexes, in order.
   static const int _usernameStep = 0;
+  static const int _dobStep = 2;
 
   final PageController _pageController = PageController();
   int _currentStep = 0;
@@ -48,7 +52,9 @@ class _MultiStepSignUpFlowState extends State<MultiStepSignUpFlow> {
     });
     _pageController.animateToPage(
       step,
-      duration: Duration(milliseconds: 300),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : AppDurations.normal,
       curve: Curves.easeInOut,
     );
   }
@@ -62,23 +68,15 @@ class _MultiStepSignUpFlowState extends State<MultiStepSignUpFlow> {
   }
 
   Future<void> _confirmSignOut() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: const Text(
-            'Your progress on this screen will be lost. You can finish setting up your profile next time you log in.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Keep going')),
-          TextButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('Sign out')),
-        ],
-      ),
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: 'Sign out?',
+      message: 'Your answers on these screens will be lost. You can finish '
+          'setting up your profile next time you log in.',
+      confirmLabel: 'Sign out',
+      cancelLabel: 'Keep going',
     );
-    if (confirmed == true) await FirebaseAuth.instance.signOut();
+    if (confirmed) await FirebaseAuth.instance.signOut();
   }
 
   Future<String?> _onUsernameEntered(String value) async {
@@ -97,7 +95,7 @@ class _MultiStepSignUpFlowState extends State<MultiStepSignUpFlow> {
   Future<void> _completeSignup(String bio, String location) async {
     if (dateOfBirth == null) {
       _showError('Please add your date of birth.');
-      _goToStep(3);
+      _goToStep(_dobStep);
       return;
     }
 
@@ -114,27 +112,28 @@ class _MultiStepSignUpFlowState extends State<MultiStepSignUpFlow> {
       );
       // AuthGate now switches to the main app.
       if (failedUploads > 0 && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                '$failedUploads photo(s) could not be uploaded. You can add them from your profile.'),
-          ),
+        AppSnackbar.show(
+          context,
+          failedUploads == 1
+              ? '1 photo didn\'t upload. You can add it from your profile.'
+              : '$failedUploads photos didn\'t upload. You can add them from '
+                  'your profile.',
+          duration: const Duration(seconds: 6),
         );
       }
     } on UsernameTakenException catch (e) {
       _showError(e.toString());
       _goToStep(_usernameStep);
     } catch (e) {
-      print('Error completing profile: $e');
-      _showError('Could not create your profile. Please try again.');
+      debugPrint('Error completing profile: $e');
+      _showError('Couldn\'t create your profile. Check your connection and '
+          'try again.');
     }
   }
 
   void _showError(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.red),
-    );
+    AppSnackbar.error(context, message);
   }
 
   Widget _buildProgressIndicator() {
@@ -155,7 +154,6 @@ class _MultiStepSignUpFlowState extends State<MultiStepSignUpFlow> {
         if (!didPop) _previousStep();
       },
       child: Scaffold(
-        backgroundColor: Colors.white,
         body: SafeArea(
           child: Column(
             children: [
@@ -163,7 +161,8 @@ class _MultiStepSignUpFlowState extends State<MultiStepSignUpFlow> {
               Expanded(
                 child: PageView(
                   controller: _pageController,
-                  physics: NeverScrollableScrollPhysics(), // Disable swipe
+                  physics:
+                      const NeverScrollableScrollPhysics(), // Disable swipe
                   onPageChanged: (index) {
                     setState(() {
                       _currentStep = index;

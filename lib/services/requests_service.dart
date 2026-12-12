@@ -1,5 +1,8 @@
 import 'dart:async';
+
+import 'package:firebase_auth/firebase_auth.dart';
 import '../models/like_request.dart';
+import '../utils/stream_utils.dart';
 import 'like_service.dart';
 import 'matches_service.dart';
 import 'safety_service.dart';
@@ -10,11 +13,18 @@ import 'safety_service.dart';
 /// yet swiped on, matched with, or blocked. Accepting = liking back (which
 /// creates the match); dismissing = a pass. Either way the request is gone.
 class RequestsService {
-  final Set<String> _handledUserIds = {};
+  /// People already answered (liked, passed, matched or blocked), per
+  /// signed-in user. Shared by every instance, so the nav badge and the
+  /// Likes list agree.
+  static final Map<String, Set<String>> _handledByUser = {};
+
+  static Set<String> get _handledUserIds => _handledByUser.putIfAbsent(
+      FirebaseAuth.instance.currentUser?.uid ?? '', () => <String>{});
 
   Stream<List<LikeRequest>> watchPendingRequests() {
     late final StreamController<List<LikeRequest>> controller;
     StreamSubscription<List<Map<String, dynamic>>>? subscription;
+    StreamSubscription<String>? answeredSub;
     List<Map<String, dynamic>> latest = [];
     bool exclusionsLoaded = false;
 
@@ -36,6 +46,14 @@ class RequestsService {
 
     controller = StreamController<List<LikeRequest>>(
       onListen: () async {
+        // Someone liked, passed or blocked anywhere in the app leaves the
+        // list straight away.
+        answeredSub = mergeStreams<String, String>(
+          [LikeService.swipedUserIds, SafetyService.blockedUserIds],
+          (_, userId) => userId,
+        ).listen((userId) {
+          if (_handledUserIds.add(userId)) emit();
+        });
         subscription = LikeService.getLikesReceived().listen(
           (likes) {
             latest = likes;
@@ -58,7 +76,10 @@ class RequestsService {
           controller.addError(e);
         }
       },
-      onCancel: () => subscription?.cancel(),
+      onCancel: () async {
+        await answeredSub?.cancel();
+        await subscription?.cancel();
+      },
     );
     return controller.stream;
   }

@@ -4,23 +4,56 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../services/boost_service.dart';
-
-const _gold = Color(0xFFFFB300);
-const _goldDeep = Color(0xFFFF8F00);
+import '../theme/theme.dart';
+import 'ui/ui.dart';
 
 /// Profile-tab card to start a boost, watch it count down, and see when the
 /// next one is available.
+///
+/// [status], [activate] and [clock] default to [BoostService] and the real
+/// time; tests pass their own.
 class BoostCard extends StatefulWidget {
-  const BoostCard({super.key});
+  final Stream<BoostStatus>? status;
+  final Future<BoostResult> Function()? activate;
+  final DateTime Function()? clock;
+
+  const BoostCard({super.key, this.status, this.activate, this.clock});
+
+  /// "24:07": minutes and seconds left on an active boost.
+  static String countdown(Duration d) {
+    final s = d.inSeconds.clamp(0, 359999);
+    final minutes = (s ~/ 60).toString().padLeft(2, '0');
+    final seconds = (s % 60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  /// "14h 20m", "35m", "under a minute": time until the next boost.
+  static String waitLabel(Duration d) {
+    if (d.inMinutes < 1) return 'under a minute';
+    final h = d.inHours;
+    final m = d.inMinutes % 60;
+    return h > 0 ? '${h}h ${m}m' : '${m}m';
+  }
+
+  /// Minutes left, for screen readers: read once a minute rather than
+  /// every second.
+  static String minutesLeftLabel(Duration d) {
+    final minutes = (d.inSeconds / 60).ceil();
+    if (minutes <= 1) return 'less than a minute left';
+    return '$minutes minutes left';
+  }
 
   @override
   State<BoostCard> createState() => _BoostCardState();
 }
 
 class _BoostCardState extends State<BoostCard> {
-  late final Stream<BoostStatus> _status = BoostService.watchMine();
+  late final Stream<BoostStatus> _status =
+      widget.status ?? BoostService.watchMine();
   Timer? _ticker;
   bool _starting = false;
+
+  DateTime _now() => (widget.clock ?? DateTime.now)();
 
   @override
   void initState() {
@@ -38,51 +71,32 @@ class _BoostCardState extends State<BoostCard> {
   }
 
   Future<void> _startBoost() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: const Row(
-          children: [
-            Icon(Icons.bolt_rounded, color: _gold),
-            SizedBox(width: 8),
-            Text('Boost your profile?'),
-          ],
-        ),
-        content: const Text(
-          'For the next ${BoostService.durationLabel} you\'ll be the first '
-          'profile people see on Home and in Discover.\n\n'
+    if (_starting) return;
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: 'Boost your profile?',
+      message: 'For the next ${BoostService.durationLabel} you\'ll be the '
+          'first profile people see on Home and in Discover.\n\n'
           'You get ${BoostService.cooldownLabel}.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Not now'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: FilledButton.styleFrom(backgroundColor: _goldDeep),
-            child: const Text('Boost now'),
-          ),
-        ],
-      ),
+      confirmLabel: 'Boost now',
+      cancelLabel: 'Not now',
     );
-    if (confirmed != true || !mounted) return;
+    if (!confirmed || !mounted) return;
 
     HapticFeedback.mediumImpact();
     setState(() => _starting = true);
-    final result = await BoostService.activate();
+    final result = await (widget.activate ?? BoostService.activate)();
     if (!mounted) return;
     setState(() => _starting = false);
 
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(
-        backgroundColor: result.isSuccess ? _goldDeep : Colors.red,
-        content: Text(result.isSuccess
-            ? 'You\'re boosted! You\'ll be shown first for ${BoostService.durationLabel}.'
-            : result.error!),
-      ));
+    if (result.isSuccess) {
+      AppSnackbar.success(
+        context,
+        'You\'re boosted for ${BoostService.durationLabel}.',
+      );
+    } else {
+      AppSnackbar.error(context, result.error!);
+    }
   }
 
   @override
@@ -90,10 +104,18 @@ class _BoostCardState extends State<BoostCard> {
     return StreamBuilder<BoostStatus>(
       stream: _status,
       builder: (context, snapshot) {
+        // A boost is an extra, not core to the profile: if its status
+        // can't load, leave the card out instead of showing an error.
+        if (snapshot.hasError) return const SizedBox.shrink();
         final status = snapshot.data;
-        if (status == null) return const SizedBox.shrink();
+        if (status == null) {
+          return const AppSkeletonGroup(
+            label: 'Loading boost',
+            child: AppSkeleton(height: 88, borderRadius: AppRadius.lgAll),
+          );
+        }
 
-        final now = DateTime.now();
+        final now = _now();
         if (status.isActive(now)) return _active(status, now);
         if (status.canBoost(now)) return _available();
         return _coolingDown(status, now);
@@ -102,115 +124,131 @@ class _BoostCardState extends State<BoostCard> {
   }
 
   Widget _active(BoostStatus status, DateTime now) {
+    final patra = context.patra;
+    final fg = patra.onBoost;
     final left = status.activeUntil!.difference(now);
     final total = status.startedAt == null
-        ? const Duration(minutes: 30)
+        ? BoostService.duration
         : status.activeUntil!.difference(status.startedAt!);
     final progress = total.inSeconds <= 0
         ? 0.0
         : (left.inSeconds / total.inSeconds).clamp(0.0, 1.0);
 
-    return _shell(
-      gradient: const LinearGradient(
-        colors: [_gold, _goldDeep],
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return Semantics(
+      container: true,
+      label: 'You\'re boosted, ${BoostCard.minutesLeftLabel(left)}. '
+          'You\'re the first profile people see on Home and in Discover.',
+      child: ExcludeSemantics(
+        child: _Shell(
+          color: patra.boost,
+          shadow: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Icon(Icons.bolt_rounded, color: Colors.white, size: 28),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'You\'re boosted',
-                  style: TextStyle(
-                    color: Colors.white,
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
+              Row(
+                children: [
+                  Icon(Icons.bolt_rounded, color: fg, size: 28),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      'You\'re boosted',
+                      style: context.text.titleMedium?.copyWith(
+                        color: fg,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: AppSpacing.sm),
+                  // Scales down instead of squeezing the title out at
+                  // large text sizes.
+                  Flexible(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        BoostCard.countdown(left),
+                        style: context.text.headlineSmall?.copyWith(
+                          color: fg,
+                          fontWeight: FontWeight.w800,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
+              const SizedBox(height: AppSpacing.xs),
               Text(
-                _clock(left),
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  fontFeatures: [FontFeature.tabularFigures()],
+                'You\'re the first profile people see on Home and in '
+                'Discover.',
+                style: context.text.bodyMedium?.copyWith(color: fg),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              ClipRRect(
+                borderRadius: AppRadius.pillAll,
+                child: LinearProgressIndicator(
+                  value: progress,
+                  minHeight: 6,
+                  color: fg,
+                  backgroundColor: fg.withValues(alpha: 0.18),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 4),
-          const Text(
-            'You\'re the first profile people see on Home and in Discover.',
-            style: TextStyle(color: Colors.white, fontSize: 13),
-          ),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 6,
-              color: Colors.white,
-              backgroundColor: Colors.white.withValues(alpha: 0.3),
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _available() {
-    return _shell(
-      color: const Color(0xFFFFF8E1),
-      border: Border.all(color: _gold.withValues(alpha: 0.5)),
-      child: Row(
+    final colors = context.colors;
+    final patra = context.patra;
+    return _Shell(
+      color: colors.surface,
+      borderColor: patra.boost.withValues(alpha: 0.6),
+      shadow: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            padding: const EdgeInsets.all(10),
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(colors: [_gold, _goldDeep]),
-            ),
-            child: const Icon(Icons.bolt_rounded, color: Colors.white),
-          ),
-          const SizedBox(width: 12),
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Boost your profile',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _BoltBadge(background: patra.boost, foreground: patra.onBoost),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Boost your profile', style: context.text.titleMedium),
+                    const SizedBox(height: AppSpacing.xxs),
+                    Text(
+                      'Be seen first for ${BoostService.durationLabel}. '
+                      'You get ${BoostService.cooldownLabel}.',
+                      style: context.text.bodyMedium
+                          ?.copyWith(color: patra.textSecondary),
+                    ),
+                  ],
                 ),
-                SizedBox(height: 2),
-                Text(
-                  'Be seen first for ${BoostService.durationLabel} · '
-                  '${BoostService.cooldownLabel}.',
-                  style: TextStyle(fontSize: 13, color: Colors.black54),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          FilledButton(
-            onPressed: _starting ? null : _startBoost,
-            style: FilledButton.styleFrom(
-              backgroundColor: _goldDeep,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
+          const SizedBox(height: AppSpacing.md),
+          // AppButton in the boost colours, so it keeps the standard
+          // loading, disabled and touch-target behaviour.
+          Theme(
+            data: context.theme.copyWith(
+              colorScheme: colors.copyWith(
+                primary: patra.boost,
+                onPrimary: patra.onBoost,
+              ),
             ),
-            child: _starting
-                ? const SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(
-                        strokeWidth: 2, color: Colors.white),
-                  )
-                : const Text('Boost'),
+            child: AppButton(
+              label: 'Boost now',
+              icon: Icons.bolt_rounded,
+              expand: true,
+              isLoading: _starting,
+              onPressed: _startBoost,
+            ),
           ),
         ],
       ),
@@ -218,71 +256,86 @@ class _BoostCardState extends State<BoostCard> {
   }
 
   Widget _coolingDown(BoostStatus status, DateTime now) {
+    final colors = context.colors;
+    final patra = context.patra;
     final wait = status.nextAvailableAt!.difference(now);
-    return _shell(
-      color: Colors.white,
-      border: Border.all(color: Colors.grey.shade300),
-      child: Row(
-        children: [
-          Icon(Icons.bolt_rounded, color: Colors.grey.shade400, size: 30),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'Boost used',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  'Your next free boost is ready in ${_humanize(wait)}.',
-                  style: const TextStyle(fontSize: 13, color: Colors.black54),
-                ),
-              ],
+    return Semantics(
+      container: true,
+      child: _Shell(
+        color: colors.surfaceContainerLow,
+        borderColor: colors.outlineVariant,
+        child: Row(
+          children: [
+            _BoltBadge(
+              background: colors.surfaceContainerHighest,
+              foreground: patra.textTertiary,
             ),
-          ),
-        ],
+            const SizedBox(width: AppSpacing.md),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Boost used', style: context.text.titleMedium),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    'Your next free boost is ready in '
+                    '${BoostCard.waitLabel(wait)}.',
+                    style: context.text.bodyMedium
+                        ?.copyWith(color: patra.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
+}
 
-  Widget _shell({
-    required Widget child,
-    Color? color,
-    Gradient? gradient,
-    BoxBorder? border,
-  }) {
+class _Shell extends StatelessWidget {
+  final Widget child;
+  final Color color;
+  final Color? borderColor;
+  final bool shadow;
+
+  const _Shell({
+    required this.child,
+    required this.color,
+    this.borderColor,
+    this.shadow = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final light = context.theme.brightness == Brightness.light;
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(AppSpacing.lg),
       decoration: BoxDecoration(
         color: color,
-        gradient: gradient,
-        border: border,
-        borderRadius: BorderRadius.circular(18),
-        boxShadow: const [
-          BoxShadow(
-              color: Colors.black12, blurRadius: 10, offset: Offset(0, 4)),
-        ],
+        border: borderColor == null ? null : Border.all(color: borderColor!),
+        borderRadius: AppRadius.lgAll,
+        boxShadow: shadow && light ? AppShadows.card : null,
       ),
       child: child,
     );
   }
+}
 
-  /// 24:07 style countdown.
-  static String _clock(Duration d) {
-    final s = d.inSeconds.clamp(0, 359999);
-    final minutes = (s ~/ 60).toString().padLeft(2, '0');
-    final seconds = (s % 60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
-  }
+class _BoltBadge extends StatelessWidget {
+  final Color background;
+  final Color foreground;
 
-  /// "14h 20m", "35m", "under a minute".
-  static String _humanize(Duration d) {
-    if (d.inMinutes < 1) return 'under a minute';
-    final h = d.inHours;
-    final m = d.inMinutes % 60;
-    return h > 0 ? '${h}h ${m}m' : '${m}m';
+  const _BoltBadge({required this.background, required this.foreground});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 44,
+      height: 44,
+      decoration: BoxDecoration(color: background, shape: BoxShape.circle),
+      child: Icon(Icons.bolt_rounded, color: foreground),
+    );
   }
 }

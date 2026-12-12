@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+
+import '../theme/theme.dart';
+import '../utils/text_utils.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 
@@ -62,8 +65,8 @@ class CampusStoryMap extends StatelessWidget {
               CircleMarker(
                 point: _latLng(point),
                 radius: point.heatRadius + 10,
-                color: Colors.pink.withValues(alpha: 0.18),
-                borderColor: Colors.pink.withValues(alpha: 0.35),
+                color: AppColors.brandBright.withValues(alpha: 0.18),
+                borderColor: AppColors.brandBright.withValues(alpha: 0.35),
                 borderStrokeWidth: 1.5,
               ),
           ],
@@ -128,57 +131,74 @@ class _StoryPin extends StatelessWidget {
   Widget build(BuildContext context) {
     final newest = point.stories
         .reduce((a, b) => a.timestamp.isAfter(b.timestamp) ? a : b);
-    return GestureDetector(
-      onTap: onTap,
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(3),
-            decoration: const BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: LinearGradient(
-                colors: [Color(0xFFE91E63), Color(0xFFFF9800)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-              boxShadow: [
-                BoxShadow(
-                    color: Colors.black26, blurRadius: 8, offset: Offset(0, 3)),
-              ],
-            ),
-            child: Container(
-              padding: const EdgeInsets.all(2),
+    final names = {
+      for (final s in point.stories) TextUtils.formatUsername(s.username)
+    }.toList();
+    final who = names.length <= 2
+        ? names.join(' and ')
+        : '${names.take(2).join(', ')} and ${names.length - 2} more';
+    final place = newest.location.locationName;
+    return Semantics(
+      button: onTap != null,
+      label: '${point.storyCount} '
+          '${point.storyCount == 1 ? 'story' : 'stories'} by $who'
+          '${place.isEmpty ? '' : ' at $place'}',
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(3),
               decoration: const BoxDecoration(
-                color: Colors.white,
                 shape: BoxShape.circle,
-              ),
-              child: UserAvatar(photoUrl: newest.userPhoto, radius: 20),
-            ),
-          ),
-          if (point.storyCount > 1)
-            Positioned(
-              right: -2,
-              top: -2,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: Colors.pink.shade700,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(color: Colors.white, width: 1.5),
+                gradient: LinearGradient(
+                  colors: [AppColors.brandBright, AppColors.boost],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
                 ),
-                child: Text(
-                  '${point.storyCount}',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 11,
-                    fontWeight: FontWeight.bold,
+                boxShadow: [
+                  BoxShadow(
+                      color: Colors.black26,
+                      blurRadius: 8,
+                      offset: Offset(0, 3)),
+                ],
+              ),
+              child: Container(
+                padding: const EdgeInsets.all(2),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                ),
+                child: UserAvatar(photoUrl: newest.userPhoto, radius: 20),
+              ),
+            ),
+            if (point.storyCount > 1)
+              Positioned(
+                right: -2,
+                top: -2,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: AppColors.brand,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.white, width: 1.5),
+                  ),
+                  child: Text(
+                    '${point.storyCount}',
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

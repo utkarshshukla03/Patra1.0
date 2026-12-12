@@ -116,7 +116,8 @@ class DiscoverFeedService {
   }
 
   /// Converts a Firestore story into the model the viewer and map use.
-  static UserStory toUserStory(Story story) => UserStory(
+  /// [viewerId] marks whether that person has already watched it.
+  static UserStory toUserStory(Story story, {String? viewerId}) => UserStory(
         id: story.id,
         userId: story.userId,
         username: story.username,
@@ -129,18 +130,38 @@ class DiscoverFeedService {
           longitude: story.location.longitude,
           locationName: story.location.locationName,
         ),
+        isViewed: viewerId != null && story.viewedBy.contains(viewerId),
+        viewedBy: story.viewedBy,
       );
 
-  /// Groups stories by author, newest author first, each author's stories
-  /// oldest first (the order they are watched in).
-  static List<List<UserStory>> storiesByAuthor(List<Story> stories) {
+  /// Groups stories by author, each author's stories oldest first (the
+  /// order they are watched in). Authors with something unwatched by
+  /// [viewerId] come first, newest first; fully watched ones go last.
+  static List<List<UserStory>> storiesByAuthor(
+    List<Story> stories, {
+    String? viewerId,
+  }) {
     final byUser = <String, List<UserStory>>{};
     for (final story in stories) {
-      byUser.putIfAbsent(story.userId, () => []).add(toUserStory(story));
+      byUser
+          .putIfAbsent(story.userId, () => [])
+          .add(toUserStory(story, viewerId: viewerId));
     }
-    return [
+    final groups = [
       for (final group in byUser.values) group.reversed.toList(),
     ];
+    // Stable: keeps newest-first within each half.
+    return [
+      ...groups.where((g) => g.any((s) => !s.isViewed)),
+      ...groups.where((g) => g.every((s) => s.isViewed)),
+    ];
+  }
+
+  /// Index of the first story in [group] that hasn't been watched, so the
+  /// viewer resumes where the person left off.
+  static int firstUnseen(List<UserStory> group) {
+    final i = group.indexWhere((s) => !s.isViewed);
+    return i < 0 ? 0 : i;
   }
 
   /// One heat point per spot: stories within ~100 m share a point.

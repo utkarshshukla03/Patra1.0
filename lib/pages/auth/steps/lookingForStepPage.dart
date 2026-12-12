@@ -1,121 +1,65 @@
 import 'package:flutter/material.dart';
+
 import '../../../config/profile_options.dart';
+import '../../../theme/theme.dart';
+import '../../../widgets/ui/ui.dart';
 import 'signup_widgets.dart';
 
 class LookingForStepPage extends StatefulWidget {
-  final Function(List<String>) onNext;
+  final ValueChanged<List<String>> onNext;
   final VoidCallback onBack;
 
   const LookingForStepPage({
-    Key? key,
+    super.key,
     required this.onNext,
     required this.onBack,
-  }) : super(key: key);
+  });
 
   @override
   State<LookingForStepPage> createState() => _LookingForStepPageState();
 }
 
 class _LookingForStepPageState extends State<LookingForStepPage> {
-  List<String> selectedPreferences = [];
-
-  final List<ProfileOption> lookingForOptions = ProfileOptions.lookingFor;
-
-  void _togglePreference(String preference) {
-    setState(() {
-      selectedPreferences =
-          ProfileOptions.toggleLookingFor(selectedPreferences, preference);
-    });
-  }
-
-  Widget _buildOptionChip({
-    required String label,
-    required IconData icon,
-    required Color color,
-    required bool isSelected,
-    required VoidCallback onTap,
-  }) {
-    return Semantics(
-      button: true,
-      selected: isSelected,
-      label: label,
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          decoration: BoxDecoration(
-            color: isSelected ? color : Colors.grey[100],
-            borderRadius: BorderRadius.circular(25),
-            border: Border.all(
-              color: isSelected ? color : Colors.grey[300]!,
-              width: 1.5,
-            ),
-          ),
-          child: ExcludeSemantics(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(icon, color: isSelected ? Colors.white : color, size: 18),
-                const SizedBox(width: 6),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: isSelected ? Colors.white : Colors.black87,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
+  List<String> _selected = [];
 
   @override
   Widget build(BuildContext context) {
     final onlyOpen =
-        selectedPreferences.length == 1 && selectedPreferences.contains(ProfileOptions.openToAll);
+        _selected.length == 1 && _selected.contains(ProfileOptions.openToAll);
     return SignupStepBody(
       actions: SignupActions(
         primary: SignupPrimaryButton(
           label: 'Continue',
-          onPressed: selectedPreferences.isNotEmpty
-              ? () => widget.onNext(List.of(selectedPreferences))
-              : null,
+          onPressed: _selected.isEmpty
+              ? null
+              : () => widget.onNext(List.of(_selected)),
         ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SignupBackButton(onPressed: widget.onBack),
-          const SizedBox(height: 16),
+          const SizedBox(height: AppSpacing.sm),
           SignupHeading(
-            title: 'I\'m looking for',
-            subtitle: selectedPreferences.isEmpty
-                ? 'What kind of connection are you seeking? You can choose more than one.'
+            title: 'What are you looking for?',
+            subtitle: _selected.isEmpty
+                ? 'Choose as many as you like.'
                 : onlyOpen
                     ? 'Open to all connections'
-                    : '${selectedPreferences.length} selected',
-            subtitleColor:
-                selectedPreferences.isEmpty ? null : Colors.pink[600],
+                    : '${_selected.length} selected',
+            emphasizeSubtitle: _selected.isNotEmpty,
           ),
-          const SizedBox(height: 32),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: lookingForOptions.map((option) {
-              return _buildOptionChip(
+          const SizedBox(height: AppSpacing.xl),
+          SignupChipWrap(children: [
+            for (final option in ProfileOptions.lookingFor)
+              AppSelectableChip(
                 label: option.value,
                 icon: option.icon,
-                color: option.color,
-                isSelected: selectedPreferences.contains(option.value),
-                onTap: () => _togglePreference(option.value),
-              );
-            }).toList(),
-          ),
+                selected: _selected.contains(option.value),
+                onSelected: (_) => setState(() => _selected =
+                    ProfileOptions.toggleLookingFor(_selected, option.value)),
+              ),
+          ]),
         ],
       ),
     );

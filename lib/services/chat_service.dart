@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/chat_message.dart';
+import 'matches_service.dart';
 import '../utils/firestore_logger.dart';
 
 class ChatService {
@@ -117,6 +120,70 @@ class ChatService {
         .where('isRead', isEqualTo: false)
         .loggedSnapshots()
         .map((snapshot) => snapshot.docs.length);
+  }
+
+  /// Total unread messages across all of the current user's active
+  /// matches, for the nav bar badge.
+  ///
+  /// Follows the match list and keeps one unread-count listener per match.
+  /// That is fine at campus scale; if people end up with hundreds of
+  /// matches, keep an unread counter on the match or user document instead.
+  static Stream<int> watchTotalUnread() {
+    final me = _auth.currentUser?.uid;
+    if (me == null) return Stream.value(0);
+
+    late final StreamController<int> controller;
+    StreamSubscription<dynamic>? matchesSub;
+    final perMatch = <String, StreamSubscription<int>>{};
+    final counts = <String, int>{};
+    int? lastTotal;
+
+    void emit() {
+      final total = counts.values.fold<int>(0, (total, n) => total + n);
+      if (total == lastTotal) return;
+      lastTotal = total;
+      controller.add(total);
+    }
+
+    controller = StreamController<int>(
+      onListen: () {
+        matchesSub = MatchesService.getUserMatches().listen(
+          (matches) {
+            final ids = {for (final match in matches) match.id};
+            for (final id in perMatch.keys.toList()) {
+              if (ids.contains(id)) continue;
+              perMatch.remove(id)?.cancel();
+              counts.remove(id);
+            }
+            for (final id in ids) {
+              perMatch.putIfAbsent(
+                id,
+                () => getUnreadMessageCount(id, me).listen(
+                  (n) {
+                    counts[id] = n;
+                    emit();
+                  },
+                  // A badge is not worth an error; keep the last count.
+                  onError: (_) {},
+                ),
+              );
+            }
+            emit();
+          },
+          onError: controller.addError,
+        );
+      },
+      onCancel: () async {
+        await matchesSub?.cancel();
+        for (final sub in perMatch.values) {
+          await sub.cancel();
+        }
+        perMatch.clear();
+        counts.clear();
+        lastTotal = null;
+      },
+    );
+    return controller.stream;
   }
 
   // Send typing indicator

@@ -3,6 +3,8 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import '../../utils/api_logger.dart';
 import '../../utils/profile_utils.dart';
+import '../../theme/theme.dart';
+import '../../widgets/ui/ui.dart';
 import 'steps/signup_widgets.dart';
 
 /// Shown to signed-in users whose college email isn't verified yet.
@@ -165,31 +167,43 @@ class _VerifyEmailPageState extends State<VerifyEmailPage>
     }
   }
 
+  Future<void> _useAnotherEmail() async {
+    final confirmed = await showAppConfirmDialog(
+      context,
+      title: 'Use a different email?',
+      message: 'You\'ll be signed out so you can sign up again with the '
+          'right @${ProfileUtils.collegeDomain} address.',
+      confirmLabel: 'Sign out',
+    );
+    if (confirmed) await FirebaseAuth.instance.signOut();
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_isCollegeEmail) {
       return Scaffold(
-        backgroundColor: Colors.white,
         body: SafeArea(
-          child: Center(
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: _buildNotCollege(),
-            ),
+          child: AppEmptyState(
+            icon: Icons.school_outlined,
+            title: 'College email required',
+            message: 'Patra is only for students with an '
+                '@${ProfileUtils.collegeDomain} email, so $_email can\'t be '
+                'used. Sign out, then sign up with your college email.',
+            actionLabel: 'Sign out',
+            onAction: () => FirebaseAuth.instance.signOut(),
           ),
         ),
       );
     }
 
     return Scaffold(
-      backgroundColor: Colors.white,
       body: SafeArea(
         child: Column(
           children: [
             SignupProgressHeader(
               step: SignupSteps.verifyEmail,
-              actionLabel: 'Change email',
-              onAction: () => FirebaseAuth.instance.signOut(),
+              actionLabel: 'Wrong email?',
+              onAction: _useAnotherEmail,
             ),
             Expanded(
               child: SignupStepBody(
@@ -210,115 +224,100 @@ class _VerifyEmailPageState extends State<VerifyEmailPage>
   }
 
   Widget _buildLinkInstructions() {
+    final colors = context.colors;
+    final patra = context.patra;
+    final canResend = !_isSending && _resendIn <= 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 40),
-        Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: Colors.pink.shade50,
-            shape: BoxShape.circle,
+        const SizedBox(height: AppSpacing.xl),
+        ExcludeSemantics(
+          child: Container(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            decoration: BoxDecoration(
+              color: colors.primaryContainer,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(Icons.mark_email_unread_outlined,
+                size: 36, color: colors.primary),
           ),
-          child: Icon(Icons.mark_email_unread_outlined,
-              size: 40, color: Colors.pink.shade400),
         ),
-        const SizedBox(height: 24),
+        const SizedBox(height: AppSpacing.xl),
         SignupHeading(
           title: 'Check your college email',
-          subtitle: 'Open the verification link we sent to\n$_email',
+          subtitle: 'We sent a verification link to $_email',
         ),
-        const SizedBox(height: 24),
-        _step('1',
-            'Open the email from Patra (noreply@patra-dating-app.firebaseapp.com).'),
-        _step('2', 'Tap the link. A page will say your email is verified.'),
-        _step('3', "Come back here. We'll move on automatically."),
-        if (_error != null || _info != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 12, left: 4),
-            child: Text(
-              _error ?? _info!,
-              style: TextStyle(
-                fontSize: 14,
-                color: _error != null ? Colors.red : Colors.grey.shade700,
-                fontWeight: _error != null ? FontWeight.w500 : null,
-              ),
+        const SizedBox(height: AppSpacing.xl),
+        _step(
+            1,
+            'Open the email from Patra. The sender is '
+            'noreply@patra-dating-app.firebaseapp.com.'),
+        _step(2, 'Tap the link. A page will say your email is verified.'),
+        _step(3, "Come back here. We'll move on automatically."),
+        if (_error != null) ...[
+          const SizedBox(height: AppSpacing.sm),
+          AuthErrorBanner(message: _error!),
+        ] else if (_info != null) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Semantics(
+            liveRegion: true,
+            child: SignupNote(
+              icon: Icons.check_circle_outline_rounded,
+              text: _info!,
             ),
           ),
-        const SizedBox(height: 16),
-        Row(
+        ],
+        const SizedBox(height: AppSpacing.lg),
+        Wrap(
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
-            Text("Didn't get it?", style: TextStyle(color: Colors.grey[600])),
-            TextButton(
-              style: TextButton.styleFrom(foregroundColor: Colors.pink),
-              onPressed: (_isSending || _resendIn > 0) ? null : _sendLink,
-              child: Text(_isSending
-                  ? 'Sending...'
+            Text("Didn't get it?",
+                style: context.text.bodyMedium
+                    ?.copyWith(color: patra.textSecondary)),
+            AppButton.text(
+              label: _isSending
+                  ? 'Sending…'
                   : _resendIn > 0
                       ? 'Resend in ${_resendIn}s'
-                      : 'Resend link'),
+                      : 'Resend link',
+              size: AppButtonSize.small,
+              onPressed: canResend ? _sendLink : null,
             ),
           ],
         ),
         Text(
-          'It can take a minute to arrive. Check your spam or junk folder too.',
-          style: TextStyle(fontSize: 13, color: Colors.grey.shade500),
+          'It can take a minute to arrive. Check your spam or junk folder '
+          'too.',
+          style: context.text.bodySmall?.copyWith(color: patra.textSecondary),
         ),
       ],
     );
   }
 
-  Widget _step(String number, String text) {
+  Widget _step(int number, String text) {
+    final colors = context.colors;
     return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          CircleAvatar(
-            radius: 12,
-            backgroundColor: Colors.pink,
-            child: Text(number,
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold)),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(text,
-                style: TextStyle(fontSize: 15, color: Colors.grey.shade800)),
-          ),
-        ],
+      padding: const EdgeInsets.only(bottom: AppSpacing.md),
+      child: Semantics(
+        label: 'Step $number. $text',
+        excludeSemantics: true,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            CircleAvatar(
+              radius: 12,
+              backgroundColor: colors.primary,
+              child: Text(
+                '$number',
+                style:
+                    context.text.labelMedium?.copyWith(color: colors.onPrimary),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.md),
+            Expanded(child: Text(text, style: context.text.bodyLarge)),
+          ],
+        ),
       ),
-    );
-  }
-
-  Widget _buildNotCollege() {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const Icon(Icons.block, size: 72, color: Colors.pink),
-        const SizedBox(height: 24),
-        const Text(
-          'College email required',
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 24, fontWeight: FontWeight.bold),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Patra is only for students with an @${ProfileUtils.collegeDomain} email. '
-          'This account ($_email) can\'t be used. Please sign out and sign up '
-          'with your college email.',
-          textAlign: TextAlign.center,
-          style:
-              TextStyle(fontSize: 16, color: Colors.grey.shade700, height: 1.4),
-        ),
-        const SizedBox(height: 24),
-        TextButton(
-          onPressed: () => FirebaseAuth.instance.signOut(),
-          child: const Text('Sign out'),
-        ),
-      ],
     );
   }
 }

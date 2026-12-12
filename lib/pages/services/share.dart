@@ -1,567 +1,464 @@
-import 'package:flutter/material.dart';
-import '../../utils/profile_utils.dart';
-import '../../widgets/user_avatar.dart';
-import 'package:flutter/services.dart';
-// import 'package:pretty_qr_code/pretty_qr_code.dart';  // Temporarily disabled for web
-// import 'package:qr_code_scanner/qr_code_scanner.dart'; // Not web compatible
-import 'package:qr_flutter/qr_flutter.dart'; // Web-compatible QR generator
-import 'package:firebase_auth/firebase_auth.dart';
-import 'package:cloud_firestore/cloud_firestore.dart';
-import '../../services/qr_share_service.dart';
-import '../../utils/firestore_logger.dart';
-// import '../../widgets/qr_scanner_page.dart';            // Temporarily disabled for web
+import 'dart:math' as math;
 
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+
+import '../../services/qr_share_service.dart';
+import '../../theme/theme.dart';
+import '../../widgets/ui/ui.dart';
+import '../../widgets/user_avatar.dart';
+
+/// Opens a scanner and returns what it read, or null if the user backed out.
+typedef QrScan = Future<String?> Function(BuildContext context);
+
+/// Sends a like to the person whose Patra code was scanned, and tells the
+/// user how it went. Returns true if the like was sent.
+///
+/// Call this from a scanner once one is added (no scanner package works on
+/// web yet). [currentUserId] and [sendLike] default to Firebase Auth and
+/// [QRShareService].
+Future<bool> sendLikeFromQrCode(
+  BuildContext context,
+  String data, {
+  String? currentUserId,
+  Future<bool> Function(String userId)? sendLike,
+}) async {
+  if (!data.startsWith(QRShareService.qrPrefix)) {
+    AppSnackbar.error(context, 'That isn\'t a Patra code.');
+    return false;
+  }
+  final targetId = data.substring(QRShareService.qrPrefix.length).trim();
+  final me = currentUserId ?? FirebaseAuth.instance.currentUser?.uid;
+  if (me == null) {
+    AppSnackbar.error(context, 'Log in to send a like.');
+    return false;
+  }
+  if (targetId.isEmpty) {
+    AppSnackbar.error(context, 'That isn\'t a Patra code.');
+    return false;
+  }
+  if (targetId == me) {
+    AppSnackbar.show(context, 'That\'s your own code.');
+    return false;
+  }
+
+  final ok = await (sendLike ?? QRShareService.sendLikeRequest)(targetId);
+  if (!context.mounted) return ok;
+  if (ok) {
+    HapticFeedback.lightImpact();
+    AppSnackbar.success(
+      context,
+      'Like sent. If they like you back, it\'s a match.',
+    );
+  } else {
+    AppSnackbar.error(
+      context,
+      'Couldn\'t send a like. You may have already liked or matched with '
+      'them.',
+    );
+  }
+  return ok;
+}
+
+/// Shows the signed-in user's Patra code for someone nearby to scan.
+///
+/// [loadProfile] defaults to the signed-in user's public profile
+/// (`uid`, `name`, `photo`, `age`). Pass [onScan] to offer scanning other
+/// people's codes; without it the page says scanning isn't available yet.
 class ShareProfile extends StatefulWidget {
-  const ShareProfile({super.key});
+  final Future<Map<String, dynamic>?> Function()? loadProfile;
+  final QrScan? onScan;
+
+  /// Sends a like after a scan. Defaults to [QRShareService].
+  final Future<bool> Function(String userId)? sendLike;
+
+  const ShareProfile({
+    super.key,
+    this.loadProfile,
+    this.onScan,
+    this.sendLike,
+  });
 
   @override
   State<ShareProfile> createState() => _ShareProfileState();
 }
 
-class _ShareProfileState extends State<ShareProfile>
-    with TickerProviderStateMixin {
-  String? _userQRData;
-  Map<String, dynamic>? _userData;
-  bool _isLoading = true;
-  late AnimationController _qrAnimationController;
-  late AnimationController _successAnimationController;
-  late Animation<double> _qrScaleAnimation;
-  late Animation<double> _qrOpacityAnimation;
-  late Animation<double> _successScaleAnimation;
-  bool _showSuccessDialog = false;
-  String _successMessage = '';
+class _ShareProfileState extends State<ShareProfile> {
+  Map<String, dynamic>? _profile;
+  bool _loading = true;
 
   @override
   void initState() {
     super.initState();
-
-    // Initialize animations
-    _qrAnimationController = AnimationController(
-      duration: const Duration(milliseconds: 800),
-      vsync: this,
-    );
-
-    _successAnimationController = AnimationController(
-      duration: const Duration(milliseconds: 600),
-      vsync: this,
-    );
-
-    _qrScaleAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _qrAnimationController, curve: Curves.elasticOut),
-    );
-
-    _qrOpacityAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(parent: _qrAnimationController, curve: Curves.easeInOut),
-    );
-
-    _successScaleAnimation = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-          parent: _successAnimationController, curve: Curves.elasticOut),
-    );
-
-    _loadUserData();
+    _load();
   }
 
-  @override
-  void dispose() {
-    _qrAnimationController.dispose();
-    _successAnimationController.dispose();
-    super.dispose();
+  static Future<Map<String, dynamic>?> _loadMine() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) return null;
+    return QRShareService.getUserInfo(uid);
   }
 
-  Future<void> _loadUserData() async {
+  Future<void> _load() async {
+    setState(() => _loading = true);
+    Map<String, dynamic>? profile;
     try {
-      final currentUser = FirebaseAuth.instance.currentUser;
-      if (currentUser == null) return;
-
-      // Get user data from Firestore
-      final userDoc = await FirebaseFirestore.instance
-          .collection('users')
-          .doc(currentUser.uid)
-          .loggedGet();
-
-      if (!mounted) return;
-      if (userDoc.exists) {
-        final data = userDoc.data()!;
-
-        setState(() {
-          _userData = {
-            'uid': currentUser.uid,
-            ...ProfileUtils.publicSnapshot(data),
-          };
-
-          // Generate QR code data with user ID
-          _userQRData = '${QRShareService.qrPrefix}${currentUser.uid}';
-          _isLoading = false;
-        });
-
-        // Start QR animation
-        _qrAnimationController.forward();
-      } else {
-        setState(() => _isLoading = false);
-      }
-    } catch (e) {
-      print('Error loading user data: $e');
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-      });
+      profile = await (widget.loadProfile ?? _loadMine)();
+    } catch (_) {
+      profile = null;
     }
+    if (!mounted) return;
+    setState(() {
+      _profile = profile;
+      _loading = false;
+    });
   }
 
-  void _openQRScanner() {
-    // Scanning needs a camera-based scanner package (not added yet).
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Scanning is coming soon. For now, share your code!'),
-        backgroundColor: Colors.orange,
-      ),
-    );
-    // Navigator.of(context).push(
-    //   MaterialPageRoute(
-    //     builder: (context) => QRScannerPage(
-    //       onScanSuccess: _handleQRScanResult,
-    //     ),
-    //   ),
-    // );
-  }
-
-  Future<void> _handleQRScanResult(String qrData) async {
-    try {
-      // Parse QR data (expecting format: "patra_user:uid")
-      if (!qrData.startsWith(QRShareService.qrPrefix)) {
-        _showErrorDialog('Invalid QR code. Please scan a Patra user QR code.');
-        return;
-      }
-
-      final scannedUserId = qrData.replaceFirst(QRShareService.qrPrefix, '');
-      final currentUser = FirebaseAuth.instance.currentUser;
-
-      if (currentUser == null) {
-        _showErrorDialog('Please log in to send requests.');
-        return;
-      }
-
-      if (scannedUserId == currentUser.uid) {
-        _showErrorDialog('You cannot send a request to yourself!');
-        return;
-      }
-
-      // Send the like request
-      final success = await QRShareService.sendLikeRequest(scannedUserId);
-
-      if (success) {
-        setState(() {
-          _successMessage = 'Request sent successfully! 💝';
-          _showSuccessDialog = true;
-        });
-        _successAnimationController.forward();
-
-        // Auto hide after 3 seconds
-        Future.delayed(const Duration(seconds: 3), () {
-          if (mounted) {
-            setState(() {
-              _showSuccessDialog = false;
-            });
-            _successAnimationController.reset();
-          }
-        });
-
-        HapticFeedback.lightImpact();
-      } else {
-        _showErrorDialog('Failed to send request. Please try again.');
-      }
-    } catch (e) {
-      print('Error handling QR scan: $e');
-      _showErrorDialog('An error occurred. Please try again.');
-    }
-  }
-
-  void _showErrorDialog(String message) {
-    showDialog(
-      context: context,
-      builder: (context) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('Oops!'),
-        content: Text(message),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('OK'),
-          ),
-        ],
-      ),
+  Future<void> _scan() async {
+    final data = await widget.onScan!(context);
+    if (data == null || !mounted) return;
+    await sendLikeFromQrCode(
+      context,
+      data,
+      currentUserId: _profile?['uid'] as String?,
+      sendLike: widget.sendLike,
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.white,
       appBar: AppBar(
-        backgroundColor: Colors.white,
-        elevation: 0,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back, color: Colors.black),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: const Text(
-          'Share Profile',
-          style: TextStyle(
-            color: Colors.black,
-            fontSize: 22,
-            fontWeight: FontWeight.bold,
-          ),
-        ),
+        title: const Text('Share profile'),
         actions: [
-          Container(
-            margin: const EdgeInsets.only(right: 16),
-            decoration: BoxDecoration(
-              color: Colors.pink.shade50,
-              borderRadius: BorderRadius.circular(12),
+          if (widget.onScan != null)
+            IconButton(
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              tooltip: 'Scan a code',
+              onPressed: _scan,
             ),
-            child: IconButton(
-              icon: Icon(
-                Icons.qr_code_scanner,
-                color: Colors.pink.shade600,
-                size: 28,
-              ),
-              onPressed: _openQRScanner,
-              tooltip: 'Scan QR Code',
-            ),
-          ),
         ],
       ),
-      body: _isLoading ? _buildLoadingState() : _buildContent(),
+      body: _body(),
     );
   }
 
-  Widget _buildLoadingState() {
-    return const Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          CircularProgressIndicator(
-            valueColor: AlwaysStoppedAnimation<Color>(Colors.pink),
-          ),
-          SizedBox(height: 16),
-          Text(
-            'Loading your profile...',
-            style: TextStyle(
-              fontSize: 16,
-              color: Colors.grey,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildContent() {
-    if (_userData == null || _userQRData == null) {
-      return const Center(
-        child: Text(
-          'Failed to load profile data',
-          style: TextStyle(fontSize: 16, color: Colors.grey),
-        ),
+  Widget _body() {
+    if (_loading) {
+      return const AppSkeletonGroup(
+        label: 'Loading your code',
+        child: _ShareSkeleton(),
+      );
+    }
+    final profile = _profile;
+    final uid = profile?['uid'];
+    if (profile == null || uid is! String || uid.isEmpty) {
+      return AppErrorState(
+        message: 'We couldn\'t load your code. Check your connection and '
+            'try again.',
+        onRetry: _load,
       );
     }
 
-    return Stack(
-      children: [
-        SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            children: [
-              const SizedBox(height: 20),
+    final name = (profile['name'] as String?)?.trim();
+    final age = profile['age'];
+    final photo = profile['photo'] is String ? profile['photo'] as String : '';
+    final patra = context.patra;
 
-              // Title and description
-              Text(
-                'Share Your Profile',
-                style: TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.grey.shade800,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Let others scan this code to send you a like request',
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 16,
-                  color: Colors.grey.shade600,
-                ),
-              ),
-
-              const SizedBox(height: 40),
-
-              // QR Code with profile picture
-              _buildQRCodeWithAvatar(),
-
-              const SizedBox(height: 40),
-
-              // User info
-              _buildUserInfo(),
-
-              const SizedBox(height: 40),
-
-              // Instructions
-              _buildInstructions(),
-            ],
-          ),
+    return SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.screen,
+          AppSpacing.lg,
+          AppSpacing.screen,
+          AppSpacing.xxl,
         ),
-
-        // Success animation overlay
-        if (_showSuccessDialog) _buildSuccessOverlay(),
-      ],
-    );
-  }
-
-  Widget _buildQRCodeWithAvatar() {
-    return AnimatedBuilder(
-      animation: _qrAnimationController,
-      builder: (context, child) {
-        return Transform.scale(
-          scale: _qrScaleAnimation.value,
-          child: Opacity(
-            opacity: _qrOpacityAnimation.value,
-            child: Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(24),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withOpacity(0.1),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
-                  ),
-                  BoxShadow(
-                    color: Colors.pink.withOpacity(0.1),
-                    blurRadius: 40,
-                    offset: const Offset(0, 20),
-                  ),
-                ],
-              ),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  // QR Code
-                  Container(
-                    width: 280,
-                    height: 280,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: Colors.pink.shade100,
-                        width: 2,
-                      ),
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(14),
-                      child: QrImageView(
-                        data: _userQRData!,
-                        size: 276,
-                        backgroundColor: Colors.white,
-                        foregroundColor: Colors.grey.shade800,
-                        errorCorrectionLevel: QrErrorCorrectLevel.H, // centre photo covers part of it
-                      ),
-                    ),
-                  ),
-
-                  // Profile picture in center
-                  Container(
-                    width: 80,
-                    height: 80,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: Colors.pink.shade200,
-                        width: 3,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.2),
-                          blurRadius: 10,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    child: ClipOval(
-                      child: Image.network(
-                        _userData!['photo'] ?? '',
-                        fit: BoxFit.cover,
-                        errorBuilder: (context, error, stackTrace) {
-                          return Container(
-                            color: Colors.pink.shade100,
-                            child: Icon(
-                              Icons.person,
-                              color: Colors.pink.shade400,
-                              size: 40,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
-
-  Widget _buildUserInfo() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey.shade200),
-      ),
-      child: Row(
-        children: [
-          UserAvatar(photoUrl: _userData!['photo'] ?? '', radius: 30),
-          const SizedBox(width: 16),
-          Expanded(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 480),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  _userData!['name'],
-                  style: const TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: Colors.black,
+                Semantics(
+                  header: true,
+                  child: Text(
+                    'Your Patra code',
+                    textAlign: TextAlign.center,
+                    style: context.text.headlineSmall,
                   ),
                 ),
-                if (_userData!['age'] != null)
+                const SizedBox(height: AppSpacing.sm),
                 Text(
-                  'Age ${_userData!['age']}',
-                  style: TextStyle(
-                    fontSize: 14,
-                    color: Colors.grey.shade600,
-                  ),
+                  'Met someone you\'d like to see again? When they scan this '
+                  'code with Patra, they send you a like.',
+                  textAlign: TextAlign.center,
+                  style: context.text.bodyLarge
+                      ?.copyWith(color: patra.textSecondary),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  _userData!['bio'] ?? '',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: Colors.grey.shade500,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
+                const SizedBox(height: AppSpacing.xl),
+                _QrCard(
+                  data: '${QRShareService.qrPrefix}$uid',
+                  photoUrl: photo,
+                  name: (name == null || name.isEmpty) ? null : name,
+                  age: age is int ? age : null,
                 ),
+                const SizedBox(height: AppSpacing.xl),
+                const _HowItWorks(),
+                const SizedBox(height: AppSpacing.lg),
+                if (widget.onScan != null)
+                  AppButton.secondary(
+                    label: 'Scan someone\'s code',
+                    icon: Icons.qr_code_scanner_rounded,
+                    expand: true,
+                    onPressed: _scan,
+                  )
+                else
+                  const _ScanComingNote(),
               ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }
+}
 
-  Widget _buildInstructions() {
-    return Container(
-      padding: const EdgeInsets.all(20),
+/// The QR code on a white card (codes need dark-on-light to scan, also in
+/// dark mode), with the user's photo in the middle and their name below.
+class _QrCard extends StatelessWidget {
+  final String data;
+  final String photoUrl;
+  final String? name;
+  final int? age;
+
+  const _QrCard({
+    required this.data,
+    required this.photoUrl,
+    required this.name,
+    required this.age,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final title = name == null ? null : (age == null ? name! : '$name, $age');
+
+    final card = Container(
+      padding: const EdgeInsets.all(AppSpacing.xl),
       decoration: BoxDecoration(
-        color: Colors.pink.shade50,
-        borderRadius: BorderRadius.circular(16),
+        color: Colors.white,
+        borderRadius: AppRadius.xlAll,
+        border: Border.all(color: AppColors.border),
+        boxShadow: AppShadows.floating,
       ),
-      child: Column(
-        children: [
-          Icon(
-            Icons.info_outline,
-            color: Colors.pink.shade600,
-            size: 24,
-          ),
-          const SizedBox(height: 12),
-          Text(
-            'How it works',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Colors.pink.shade700,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(
-            '1. Show this QR code to someone you\'d like to connect with\n'
-            '2. They can scan it using the scanner (📷) in the top right\n'
-            '3. They\'ll automatically send you a like request\n'
-            '4. You\'ll get notified and can accept or dismiss',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 14,
-              color: Colors.pink.shade600,
-              height: 1.4,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSuccessOverlay() {
-    return AnimatedBuilder(
-      animation: _successAnimationController,
-      builder: (context, child) {
-        return Container(
-          color: Colors.black.withOpacity(0.5),
-          child: Center(
-            child: Transform.scale(
-              scale: _successScaleAnimation.value,
-              child: Container(
-                margin: const EdgeInsets.all(40),
-                padding: const EdgeInsets.all(30),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(20),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withOpacity(0.2),
-                      blurRadius: 20,
-                      offset: const Offset(0, 10),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final size = math.min(constraints.maxWidth, 260.0);
+          final avatarRadius = size * 0.13;
+          return Column(
+            children: [
+              Semantics(
+                image: true,
+                label: title == null
+                    ? 'Your QR code'
+                    : 'QR code for $title\'s profile',
+                child: ExcludeSemantics(
+                  child: SizedBox.square(
+                    dimension: size,
+                    child: Stack(
+                      alignment: Alignment.center,
+                      children: [
+                        QrImageView(
+                          data: data,
+                          size: size,
+                          padding: EdgeInsets.zero,
+                          backgroundColor: Colors.white,
+                          // The photo covers the middle, so use the
+                          // highest error correction.
+                          errorCorrectionLevel: QrErrorCorrectLevel.H,
+                          eyeStyle: const QrEyeStyle(
+                            eyeShape: QrEyeShape.square,
+                            color: AppColors.ink,
+                          ),
+                          dataModuleStyle: const QrDataModuleStyle(
+                            dataModuleShape: QrDataModuleShape.square,
+                            color: AppColors.ink,
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: const BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                          ),
+                          child: UserAvatar(
+                            photoUrl: photoUrl,
+                            radius: avatarRadius,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 80,
-                      height: 80,
-                      decoration: BoxDecoration(
-                        color: Colors.green.shade100,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        Icons.check,
-                        color: Colors.green.shade600,
-                        size: 40,
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    Text(
-                      _successMessage,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.black,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
+              if (title != null) ...[
+                const SizedBox(height: AppSpacing.lg),
+                ExcludeSemantics(
+                  child: Text(
+                    title,
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style:
+                        context.text.titleLarge?.copyWith(color: AppColors.ink),
+                  ),
+                ),
+              ],
+            ],
+          );
+        },
+      ),
+    );
+
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: reduceMotion ? 1 : 0, end: 1),
+      duration: reduceMotion ? Duration.zero : AppDurations.slow,
+      curve: Curves.easeOutBack,
+      builder: (context, t, child) => Opacity(
+        opacity: t.clamp(0.0, 1.0),
+        child: Transform.scale(scale: 0.92 + 0.08 * t, child: child),
+      ),
+      child: card,
+    );
+  }
+}
+
+class _HowItWorks extends StatelessWidget {
+  const _HowItWorks();
+
+  static const _steps = [
+    (Icons.qr_code_2_rounded, 'Show this code to someone you\'ve met.'),
+    (Icons.favorite_rounded, 'When they scan it with Patra, you get a like.'),
+    (
+      Icons.chat_bubble_rounded,
+      'It shows up in Requests. Like them back to match and start chatting.'
+    ),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainerLow,
+        borderRadius: AppRadius.lgAll,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Semantics(
+            header: true,
+            child: Text('How it works', style: context.text.titleMedium),
+          ),
+          for (final (i, (icon, text)) in _steps.indexed) ...[
+            const SizedBox(height: AppSpacing.md),
+            MergeSemantics(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      color: colors.primaryContainer,
+                      shape: BoxShape.circle,
+                    ),
+                    child: Icon(
+                      icon,
+                      size: 18,
+                      color: colors.onPrimaryContainer,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.md),
+                  Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: Text(
+                        text,
+                        semanticsLabel: 'Step ${i + 1}: $text',
+                        style: context.text.bodyMedium,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ScanComingNote extends StatelessWidget {
+  const _ScanComingNote();
+
+  @override
+  Widget build(BuildContext context) {
+    final patra = context.patra;
+    return MergeSemantics(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.info_outline_rounded,
+              size: 20, color: patra.textSecondary),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              'Scanning codes inside Patra is coming in a later update.',
+              style:
+                  context.text.bodySmall?.copyWith(color: patra.textSecondary),
             ),
           ),
-        );
-      },
+        ],
+      ),
+    );
+  }
+}
+
+class _ShareSkeleton extends StatelessWidget {
+  const _ShareSkeleton();
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(AppSpacing.screen),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 480),
+          child: Column(
+            children: [
+              const AppSkeleton.line(width: 180, height: 24),
+              const SizedBox(height: AppSpacing.md),
+              const AppSkeleton.line(),
+              const SizedBox(height: AppSpacing.xs),
+              const AppSkeleton.line(width: 220),
+              const SizedBox(height: AppSpacing.xl),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 308),
+                child: const AspectRatio(
+                  aspectRatio: 1,
+                  child: AppSkeleton(borderRadius: AppRadius.xlAll),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
