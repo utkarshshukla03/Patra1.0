@@ -15,6 +15,7 @@ import '../pages/story_camera_page.dart';
 import '../pages/services/share.dart';
 import '../utils/text_utils.dart';
 import '../config/profile_options.dart';
+import '../widgets/boost_card.dart';
 
 class ProfilePage extends StatefulWidget {
   const ProfilePage({super.key});
@@ -169,6 +170,10 @@ class _ProfilePageState extends State<ProfilePage> {
                       child: Column(
                         children: [
                           _buildProfileHeader(),
+                          if (!isEditing) ...[
+                            const SizedBox(height: 16),
+                            const BoostCard(),
+                          ],
                           const SizedBox(height: 24),
                           _buildProfileContent(),
                         ],

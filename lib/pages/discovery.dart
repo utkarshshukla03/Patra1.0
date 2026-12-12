@@ -1,11 +1,26 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import '../models/story_map.dart';
-import '../widgets/mapbox_story_map.dart';
-import '../widgets/story_viewer.dart';
-import '../services/story_service.dart';
 
+import '../models/story.dart';
+import '../models/story_map.dart';
+import '../services/discover_feed_service.dart';
+import '../services/like_service.dart';
+import '../services/story_service.dart';
+import '../utils/text_utils.dart';
+import '../widgets/campus_story_map.dart';
+import '../widgets/story_viewer.dart';
+import '../widgets/user_avatar.dart';
+import 'campus_map_page.dart';
+import 'profile_modal.dart';
+import 'story_camera_page.dart';
+
+const _accent = Color(0xFFC2185B); // Colors.pink.shade700, as on Home
+const _boostGold = Color(0xFFFFB300);
+
+/// The Discover tab: campus stories, boosted profiles, the campus map and
+/// people who just joined.
 class DiscoveryPage extends StatefulWidget {
   const DiscoveryPage({super.key});
 
@@ -13,358 +28,213 @@ class DiscoveryPage extends StatefulWidget {
   State<DiscoveryPage> createState() => _DiscoveryPageState();
 }
 
-class _DiscoveryPageState extends State<DiscoveryPage>
-    with TickerProviderStateMixin {
-  late AnimationController _mapController;
-  late Animation<double> _mapAnimation;
+class _DiscoveryPageState extends State<DiscoveryPage> {
+  DiscoverFeed? _feed;
+  bool _loading = true;
+  String? _error;
 
-  List<HeatPoint> _heatPoints = [];
-  bool _isLoading = true;
-  StreamSubscription? _storiesSubscription;
+  StreamSubscription<List<Story>>? _storiesSub;
+  List<Story> _stories = [];
 
   @override
   void initState() {
     super.initState();
-
-    _mapController = AnimationController(
-      duration: const Duration(milliseconds: 800),
-      vsync: this,
+    _storiesSub = StoryService.getActiveStories().listen(
+      (stories) {
+        if (mounted) setState(() => _stories = stories);
+      },
+      onError: (_) {},
     );
-
-    _mapAnimation = CurvedAnimation(
-      parent: _mapController,
-      curve: Curves.easeOutCubic,
-    );
-
-    _loadMapData();
-  }
-
-  void _loadMapData() async {
-    try {
-      // Listen to real-time stories from StoryService
-      _storiesSubscription?.cancel();
-      _storiesSubscription = StoryService.getStoriesForMap().listen((stories) {
-        if (mounted) {
-          // Convert stories to HeatPoints for map display
-          final heatPoints = stories
-              .map((story) => HeatPoint(
-                    location: LocationPoint(
-                      latitude: story.location.latitude,
-                      longitude: story.location.longitude,
-                      locationName: story.location.locationName,
-                    ),
-                    storyCount: 1,
-                    stories: [
-                      UserStory(
-                        id: story.id,
-                        userId: story.userId,
-                        username: story.username,
-                        userPhoto: story.userPhoto ?? '',
-                        storyImage: story.storyImage,
-                        storyText: story.storyText,
-                        timestamp: story.timestamp,
-                        location: LocationPoint(
-                          latitude: story.location.latitude,
-                          longitude: story.location.longitude,
-                          locationName: story.location.locationName,
-                        ),
-                      ),
-                    ],
-                  ))
-              .toList();
-
-          setState(() {
-            _heatPoints = heatPoints;
-            _isLoading = false;
-          });
-
-          // Start map animation after data is loaded (also when there are
-          // no stories yet, otherwise the map stays invisible).
-          _mapController.forward();
-        }
-      }, onError: (e) {
-        print('Error loading map data: $e');
-        if (mounted) {
-          setState(() {
-            _heatPoints = [];
-            _isLoading = false;
-          });
-          _mapController.forward();
-        }
-      });
-    } catch (e) {
-      print('Error loading map data: $e');
-      if (mounted) {
-        setState(() {
-          _heatPoints = [];
-          _isLoading = false;
-        });
-      }
-    }
+    _load();
   }
 
   @override
   void dispose() {
-    _storiesSubscription?.cancel();
-    _mapController.dispose();
+    _storiesSub?.cancel();
     super.dispose();
   }
 
-  void _onHeatPointTapped(HeatPoint heatPoint) {
-    HapticFeedback.mediumImpact();
+  Future<void> _load() async {
+    setState(() {
+      _loading = _feed == null;
+      _error = null;
+    });
+    try {
+      final feed = await DiscoverFeedService.load();
+      if (!mounted) return;
+      setState(() {
+        _feed = feed;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Could not load Discover. Pull down to try again.';
+        _loading = false;
+      });
+    }
+  }
 
-    // Show story viewer with stories from this heat point
-    Navigator.of(context).push(
-      PageRouteBuilder(
-        pageBuilder: (context, animation, secondaryAnimation) => StoryViewer(
-          stories: heatPoint.stories,
-        ),
-        transitionsBuilder: (context, animation, secondaryAnimation, child) {
-          const begin = Offset(0.0, 1.0);
-          const end = Offset.zero;
-          const curve = Curves.easeOutCubic;
+  Set<String> get _blocked => _feed?.blockedIds ?? const {};
 
-          var tween = Tween(begin: begin, end: end).chain(
-            CurveTween(curve: curve),
-          );
+  List<Story> get _visibleStories => [
+        for (final s in _stories)
+          if (!_blocked.contains(s.userId)) s
+      ];
 
-          return SlideTransition(
-            position: animation.drive(tween),
-            child: child,
-          );
-        },
-        transitionDuration: const Duration(milliseconds: 400),
-      ),
+  // ---------- actions ----------
+
+  void _openProfile(DiscoverProfile profile) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => ProfileModal(user: profile.user),
     );
   }
+
+  Future<void> _like(DiscoverProfile profile, {bool superLike = false}) async {
+    if (profile.liked || profile.matched) return;
+    HapticFeedback.mediumImpact();
+    setState(() => profile.liked = true);
+
+    final ok = superLike
+        ? await LikeService.sendSuperLike(profile.user.uid)
+        : await LikeService.sendLike(profile.user.uid);
+    if (!mounted) return;
+
+    final name = TextUtils.formatUsername(profile.user.username);
+    if (!ok) setState(() => profile.liked = false);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(seconds: 2),
+        backgroundColor:
+            ok ? (superLike ? Colors.blue : Colors.green.shade600) : Colors.red,
+        content: Text(ok
+            ? 'You ${superLike ? 'super liked' : 'liked'} $name!'
+            : 'Could not like $name. Try again.'),
+      ));
+  }
+
+  void _openStories(List<UserStory> stories) {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(MaterialPageRoute(
+      fullscreenDialog: true,
+      builder: (_) => StoryViewer(stories: stories),
+    ));
+  }
+
+  void _addStory() {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const StoryCameraPage()),
+    );
+  }
+
+  void _openMap() {
+    HapticFeedback.lightImpact();
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => CampusMapPage(hiddenUserIds: _blocked),
+    ));
+  }
+
+  // ---------- build ----------
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Stack(
-        children: [
-          // Main map view
-          if (!_isLoading)
-            AnimatedBuilder(
-              animation: _mapAnimation,
-              builder: (context, child) {
-                return Transform.scale(
-                  scale: _mapAnimation.value,
-                  child: Opacity(
-                    opacity: _mapAnimation.value,
-                    child: MapboxStoryMap(
-                      heatPoints: _heatPoints,
-                      onHeatPointTapped: _onHeatPointTapped,
-                    ),
+      backgroundColor: const Color(0xFFFFFEFE),
+      body: SafeArea(
+        bottom: false,
+        child: RefreshIndicator(
+          color: _accent,
+          onRefresh: _load,
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: [
+              SliverToBoxAdapter(child: _header()),
+              SliverToBoxAdapter(child: _storiesRow()),
+              if (_loading)
+                const SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: CircularProgressIndicator(color: _accent),
                   ),
-                );
-              },
-            ),
-
-          // Loading state
-          if (_isLoading) _buildLoadingState(),
-
-          // Top app bar with Snapchat-style design
-          _buildTopAppBar(),
-
-          // Bottom navigation for map modes
-          _buildBottomNavigation(),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildLoadingState() {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            Color(0xFF1a1a2e),
-            Color(0xFF16213e),
-            Color(0xFF0f3460),
-          ],
-        ),
-      ),
-      child: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(
-                color: Colors.yellow,
-                borderRadius: BorderRadius.circular(30),
-              ),
-              child: Icon(
-                Icons.map,
-                color: Colors.black,
-                size: 30,
-              ),
-            ),
-            SizedBox(height: 20),
-            Text(
-              'Loading Story Map...',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            SizedBox(height: 10),
-            Text(
-              'Discovering stories around Thapar',
-              style: TextStyle(
-                color: Colors.white70,
-                fontSize: 14,
-              ),
-            ),
-            SizedBox(height: 30),
-            CircularProgressIndicator(
-              valueColor: AlwaysStoppedAnimation<Color>(Colors.yellow),
-              strokeWidth: 3,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildTopAppBar() {
-    return Positioned(
-      top: 0,
-      left: 0,
-      right: 0,
-      child: Container(
-        padding: EdgeInsets.only(
-          top: MediaQuery.of(context).padding.top + 10,
-          bottom: 10,
-          left: 20,
-          right: 20,
-        ),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: [
-              Colors.black.withValues(alpha: 0.7),
-              Colors.transparent,
+                )
+              else if (_error != null && _feed == null)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: _message(Icons.wifi_off_rounded, _error!,
+                      action: 'Retry', onAction: _load),
+                )
+              else ...[
+                SliverToBoxAdapter(child: _boostedSection()),
+                SliverToBoxAdapter(child: _mapCard()),
+                SliverToBoxAdapter(
+                  child: _sectionTitle(
+                    'New on campus',
+                    'Recently joined Patra',
+                  ),
+                ),
+                _newOnCampusGrid(),
+              ],
+              // Room for the floating nav bar.
+              const SliverToBoxAdapter(child: SizedBox(height: 130)),
             ],
           ),
         ),
-        child: Row(
-          children: [
-            // Snapchat-style title
-            Expanded(
-              child: Text(
-                'Snap Map',
-                style: TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.bold,
-                  shadows: [
-                    Shadow(
-                      color: Colors.black54,
-                      blurRadius: 4,
-                    ),
-                  ],
-                ),
-              ),
-            ),
-
-            // Map mode toggle
-            GestureDetector(
-              onTap: () {
-                HapticFeedback.lightImpact();
-                _showMapModeOptions();
-              },
-              child: Container(
-                padding: EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.layers,
-                      color: Colors.white,
-                      size: 20,
-                    ),
-                    SizedBox(width: 4),
-                    Text(
-                      'Heat',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
 
-  Widget _buildBottomNavigation() {
-    return Positioned(
-      bottom: 30,
-      left: 20,
-      right: 20,
-      child: Container(
-        padding: EdgeInsets.symmetric(horizontal: 20, vertical: 15),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.8),
-          borderRadius: BorderRadius.circular(25),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black26,
-              blurRadius: 15,
-              offset: Offset(0, 5),
-            ),
-          ],
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceAround,
-          children: [
-            _buildNavItem(Icons.explore, 'Explore', true),
-            _buildNavItem(Icons.group, 'Friends', false),
-            _buildNavItem(Icons.add_location, 'Add Story', false),
-            _buildNavItem(Icons.person, 'Me', false),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildNavItem(IconData icon, String label, bool isActive) {
-    return GestureDetector(
-      onTap: () {
-        HapticFeedback.lightImpact();
-        // Handle navigation
-      },
+  Widget _header() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 4),
       child: Column(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            icon,
-            color: isActive ? Colors.yellow : Colors.white70,
-            size: 24,
-          ),
-          SizedBox(height: 4),
-          Text(
-            label,
+          const Text(
+            'Discover',
             style: TextStyle(
-              color: isActive ? Colors.yellow : Colors.white70,
-              fontSize: 12,
-              fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
+              fontFamily: 'Ginger',
+              fontSize: 30,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF0D0D0D),
+            ),
+          ),
+          Text(
+            "See who's around campus today",
+            style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionTitle(String title, String subtitle, {Widget? leading}) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+      child: Row(
+        children: [
+          if (leading != null) ...[leading, const SizedBox(width: 8)],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0D0D0D),
+                  ),
+                ),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
+                ),
+              ],
             ),
           ),
         ],
@@ -372,93 +242,554 @@ class _DiscoveryPageState extends State<DiscoveryPage>
     );
   }
 
-  void _showMapModeOptions() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (context) => Container(
-        padding: EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.black.withValues(alpha: 0.9),
-          borderRadius: BorderRadius.only(
-            topLeft: Radius.circular(20),
-            topRight: Radius.circular(20),
+  Widget _message(IconData icon, String text,
+      {String? action, VoidCallback? onAction}) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 24),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(icon, size: 40, color: Colors.grey.shade400),
+          const SizedBox(height: 10),
+          Text(
+            text,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Colors.grey.shade600, fontSize: 14),
           ),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              'Map Display Mode',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
-              ),
+          if (action != null) ...[
+            const SizedBox(height: 12),
+            FilledButton(
+              onPressed: onAction,
+              style: FilledButton.styleFrom(backgroundColor: _accent),
+              child: Text(action),
             ),
-            SizedBox(height: 20),
-            _buildModeOption(
-                'Heat Map', 'Show story density with colors', true),
-            _buildModeOption('Pin Mode', 'Individual story pins', false),
-            _buildModeOption('Satellite', 'Satellite view overlay', false),
           ],
-        ),
+        ],
       ),
     );
   }
 
-  Widget _buildModeOption(String title, String subtitle, bool isSelected) {
-    return GestureDetector(
-      onTap: () {
-        Navigator.pop(context);
-        HapticFeedback.lightImpact();
-      },
-      child: Container(
-        margin: EdgeInsets.only(bottom: 15),
-        padding: EdgeInsets.all(15),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? Colors.yellow.withValues(alpha: 0.2)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(15),
-          border: Border.all(
-            color: isSelected ? Colors.yellow : Colors.white30,
-            width: 1,
+  // ---------- stories ----------
+
+  Widget _storiesRow() {
+    final groups = DiscoverFeedService.storiesByAuthor(_visibleStories);
+    return SizedBox(
+      height: 104,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+        itemCount: groups.length + 1,
+        separatorBuilder: (_, __) => const SizedBox(width: 14),
+        itemBuilder: (context, i) {
+          if (i == 0) {
+            return _StoryBubble(
+              label: 'Your story',
+              onTap: _addStory,
+              child: CircleAvatar(
+                radius: 29,
+                backgroundColor: Colors.pink.shade50,
+                child: const Icon(Icons.add_rounded, color: _accent, size: 30),
+              ),
+            );
+          }
+          final group = groups[i - 1];
+          return _StoryBubble(
+            label: TextUtils.formatUsername(group.first.username),
+            ringed: true,
+            onTap: () => _openStories(group),
+            child: UserAvatar(photoUrl: group.first.userPhoto, radius: 29),
+          );
+        },
+      ),
+    );
+  }
+
+  // ---------- boosted ----------
+
+  Widget _boostedSection() {
+    final boosted = _feed?.boosted ?? const [];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionTitle(
+          'Boosted',
+          'Featured on campus right now',
+          leading: Container(
+            padding: const EdgeInsets.all(6),
+            decoration: BoxDecoration(
+              color: _boostGold.withValues(alpha: 0.15),
+              shape: BoxShape.circle,
+            ),
+            child: const Icon(Icons.bolt_rounded, color: _boostGold, size: 22),
           ),
         ),
-        child: Row(
-          children: [
-            Icon(
-              isSelected
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked,
-              color: isSelected ? Colors.yellow : Colors.white70,
-            ),
-            SizedBox(width: 15),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+        if (boosted.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF8E1),
+                borderRadius: BorderRadius.circular(20),
+              ),
+              child: Row(
                 children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  Text(
-                    subtitle,
-                    style: TextStyle(
-                      color: Colors.white70,
-                      fontSize: 12,
+                  const Icon(Icons.bolt_rounded, color: _boostGold, size: 32),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      'No boosted profiles right now. Check back soon.',
+                      style: TextStyle(color: Colors.grey.shade800),
                     ),
                   ),
                 ],
               ),
             ),
+          )
+        else
+          SizedBox(
+            height: 340,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              itemCount: boosted.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 14),
+              itemBuilder: (context, i) => _ProfileCard(
+                profile: boosted[i],
+                width: 240,
+                large: true,
+                onTap: () => _openProfile(boosted[i]),
+                onLike: () => _like(boosted[i]),
+                onSuperLike: () => _like(boosted[i], superLike: true),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  // ---------- map ----------
+
+  Widget _mapCard() {
+    final heatPoints = DiscoverFeedService.heatPoints(_visibleStories);
+    final storyCount =
+        heatPoints.fold<int>(0, (sum, point) => sum + point.storyCount);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _sectionTitle('Campus map', 'Stories shared around campus'),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: GestureDetector(
+            onTap: _openMap,
+            child: Container(
+              height: 200,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(24),
+                boxShadow: const [
+                  BoxShadow(
+                      color: Colors.black12,
+                      blurRadius: 14,
+                      offset: Offset(0, 6)),
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  // The preview isn't interactive; the whole card opens the map.
+                  IgnorePointer(
+                    child: CampusStoryMap(
+                      heatPoints: heatPoints,
+                      interactive: false,
+                    ),
+                  ),
+                  const DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.center,
+                        end: Alignment.bottomCenter,
+                        colors: [Colors.transparent, Color(0xCC000000)],
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 16,
+                    right: 16,
+                    bottom: 14,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            storyCount == 0
+                                ? 'No stories yet today'
+                                : '$storyCount ${storyCount == 1 ? 'story' : 'stories'} '
+                                    'at ${heatPoints.length} '
+                                    '${heatPoints.length == 1 ? 'spot' : 'spots'}',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.map_rounded, size: 16, color: _accent),
+                              SizedBox(width: 6),
+                              Text(
+                                'Open map',
+                                style: TextStyle(
+                                  color: _accent,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  // ---------- new on campus ----------
+
+  Widget _newOnCampusGrid() {
+    final people = _feed?.newOnCampus ?? const [];
+    if (people.isEmpty) {
+      return SliverToBoxAdapter(
+        child: _message(
+          Icons.people_outline_rounded,
+          "You've seen everyone who joined recently.\nCheck back later.",
+        ),
+      );
+    }
+    return SliverPadding(
+      padding: const EdgeInsets.symmetric(horizontal: 20),
+      sliver: SliverGrid(
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: 2,
+          mainAxisSpacing: 14,
+          crossAxisSpacing: 14,
+          childAspectRatio: 0.72,
+        ),
+        delegate: SliverChildBuilderDelegate(
+          (context, i) => _ProfileCard(
+            profile: people[i],
+            onTap: () => _openProfile(people[i]),
+            onLike: () => _like(people[i]),
+          ),
+          childCount: people.length,
+        ),
+      ),
+    );
+  }
+}
+
+/// Avatar with a label under it; [ringed] adds the unseen-story ring.
+class _StoryBubble extends StatelessWidget {
+  final Widget child;
+  final String label;
+  final bool ringed;
+  final VoidCallback onTap;
+
+  const _StoryBubble({
+    required this.child,
+    required this.label,
+    required this.onTap,
+    this.ringed = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: SizedBox(
+        width: 68,
+        child: Column(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(2.5),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: ringed
+                    ? const LinearGradient(
+                        colors: [Color(0xFFE91E63), Color(0xFFFF9800)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      )
+                    : null,
+                border: ringed
+                    ? null
+                    : Border.all(color: Colors.pink.shade100, width: 1.5),
+              ),
+              child: Container(
+                padding: const EdgeInsets.all(2),
+                decoration: const BoxDecoration(
+                  color: Colors.white,
+                  shape: BoxShape.circle,
+                ),
+                child: child,
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12, color: Colors.black87),
+            ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Photo card for a profile: name, age, bio (large only), and like actions.
+class _ProfileCard extends StatelessWidget {
+  final DiscoverProfile profile;
+  final double? width;
+  final bool large;
+  final VoidCallback onTap;
+  final VoidCallback onLike;
+  final VoidCallback? onSuperLike;
+
+  const _ProfileCard({
+    required this.profile,
+    required this.onTap,
+    required this.onLike,
+    this.onSuperLike,
+    this.width,
+    this.large = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final user = profile.user;
+    final name = TextUtils.formatUsername(user.username);
+    final age = user.ageLabel;
+    final interests = user.interests ?? const <String>[];
+
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: width,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(large ? 26 : 20),
+          color: Colors.pink.shade50,
+          border: profile.boosted
+              ? Border.all(color: _boostGold, width: 2.5)
+              : null,
+          boxShadow: const [
+            BoxShadow(
+                color: Colors.black12, blurRadius: 12, offset: Offset(0, 5)),
+          ],
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.network(
+              user.primaryPhotoUrl,
+              fit: BoxFit.cover,
+              errorBuilder: (_, __, ___) => Icon(Icons.person_rounded,
+                  size: 64, color: Colors.pink.shade200),
+              loadingBuilder: (context, child, progress) => progress == null
+                  ? child
+                  : Container(color: Colors.pink.shade50),
+            ),
+            const DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment(0, 0.1),
+                  end: Alignment.bottomCenter,
+                  colors: [Colors.transparent, Color(0xDD000000)],
+                ),
+              ),
+            ),
+            if (profile.boosted || profile.matched)
+              Positioned(
+                top: 12,
+                left: 12,
+                child: _Badge(
+                  icon: profile.matched
+                      ? Icons.favorite_rounded
+                      : Icons.bolt_rounded,
+                  label: profile.matched ? 'Matched' : 'Boosted',
+                  color: profile.matched ? _accent : _boostGold,
+                ),
+              ),
+            Positioned(
+              left: 14,
+              right: 14,
+              bottom: 14,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    age.isEmpty ? name : '$name, $age',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: large ? 22 : 16,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  if (large && (user.bio ?? '').trim().isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      user.bio!.trim(),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          color: Colors.white70, fontSize: 13, height: 1.3),
+                    ),
+                  ],
+                  if (large && interests.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final interest in interests.take(3))
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 9, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: Colors.white.withValues(alpha: 0.2),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              interest,
+                              style: const TextStyle(
+                                  color: Colors.white, fontSize: 11),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                  if (!profile.matched) ...[
+                    SizedBox(height: large ? 12 : 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _LikeButton(
+                            liked: profile.liked,
+                            compact: !large,
+                            onTap: onLike,
+                          ),
+                        ),
+                        if (large && onSuperLike != null && !profile.liked) ...[
+                          const SizedBox(width: 8),
+                          Material(
+                            color: Colors.white,
+                            shape: const CircleBorder(),
+                            child: IconButton(
+                              tooltip: 'Super like',
+                              onPressed: onSuperLike,
+                              icon: const Icon(Icons.star_rounded,
+                                  color: Colors.blue),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LikeButton extends StatelessWidget {
+  final bool liked;
+  final bool compact;
+  final VoidCallback onTap;
+
+  const _LikeButton({
+    required this.liked,
+    required this.compact,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: compact ? 34 : 44,
+      child: FilledButton.icon(
+        onPressed: liked ? null : onTap,
+        icon: Icon(
+          liked ? Icons.check_rounded : Icons.favorite_rounded,
+          size: compact ? 16 : 20,
+        ),
+        label: Text(liked ? 'Liked' : 'Like'),
+        style: FilledButton.styleFrom(
+          backgroundColor: _accent,
+          foregroundColor: Colors.white,
+          disabledBackgroundColor: Colors.white.withValues(alpha: 0.25),
+          disabledForegroundColor: Colors.white,
+          padding: EdgeInsets.zero,
+          textStyle: TextStyle(
+            fontSize: compact ? 13 : 15,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _Badge extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+
+  const _Badge({required this.icon, required this.label, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: Colors.white),
+          const SizedBox(width: 4),
+          Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
       ),
     );
   }

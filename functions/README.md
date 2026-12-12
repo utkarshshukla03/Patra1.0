@@ -1,5 +1,11 @@
 # Patra Cloud Functions
 
+> **Not in use.** The app now verifies college emails with Firebase Auth's
+> built-in verification link (works on the free Spark plan), and boosts are
+> enforced by `firestore.rules`. This code-based (OTP) flow is kept for
+> reference in case the project moves to the Blaze plan; it is not listed in
+> `firebase.json`, so `firebase deploy` skips it.
+
 `sendEmailOtp` and `verifyEmailOtp` verify that a user owns their
 `@thapar.edu` address by emailing a 6-digit code. On success the Firebase Auth
 account is marked `emailVerified`, which the app and `firestore.rules` require.

@@ -29,7 +29,9 @@ class CloudinaryService {
   }) async {
     try {
       final CloudinaryFile file;
-      if (kIsWeb) {
+      // Web has no file paths, and images built in memory (an edited story,
+      // for example) have none either: upload their bytes instead.
+      if (kIsWeb || imageFile.path.isEmpty) {
         final Uint8List bytes = await imageFile.readAsBytes();
         file = CloudinaryFile.fromBytesData(
           bytes,

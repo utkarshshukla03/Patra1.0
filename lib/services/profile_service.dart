@@ -103,6 +103,10 @@ class ProfileService {
         'isProfileComplete': true,
         'createdAt': existingProfile.data()?['createdAt'] ??
             FieldValue.serverTimestamp(),
+        // boostStartedAt only changes through a boost (firestore.rules);
+        // keep it so this full overwrite doesn't drop it.
+        if (existingProfile.data()?['boostStartedAt'] != null)
+          'boostStartedAt': existingProfile.data()!['boostStartedAt'],
         'updatedAt': FieldValue.serverTimestamp(),
         'lastLoginAt': FieldValue.serverTimestamp(),
       });

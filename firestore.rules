@@ -11,6 +11,7 @@ rules_version = '2';
 //                                legacy matches have auto ids and are still readable
 // - blocks/{blockerUid_blockedUid}, reports/{autoId}
 // - stories/{id}
+// - boosts/{uid}                 boost cooldown ({lastBoostAt, totalBoosts}); see "boosts"
 //
 // Firebase UIDs never contain "_", so splitting composite ids on "_" is safe.
 service cloud.firestore {
@@ -74,14 +75,53 @@ service cloud.firestore {
     // ---------- users ----------
     match /users/{userId} {
       allow read: if verified();
-      allow create, update: if verified()
+      // boostStartedAt can only change as part of a valid boost (see "boosts").
+      allow create: if verified()
         && me() == userId
-        && validPublicProfile(request.resource.data, userId);
+        && validPublicProfile(request.resource.data, userId)
+        && !('boostStartedAt' in request.resource.data);
+      allow update: if verified()
+        && me() == userId
+        && validPublicProfile(request.resource.data, userId)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['boostStartedAt'])
+            || validBoostStart(userId));
       allow delete: if signedIn() && me() == userId;
 
       match /private/{docId} {
         allow read, write: if signedIn() && me() == userId;
       }
+    }
+
+    // ---------- boosts ----------
+    // A boost is one batched write from the app:
+    //   users/{uid}.boostStartedAt = serverTimestamp
+    //   boosts/{uid} = {lastBoostAt: serverTimestamp, totalBoosts: +1}
+    // Both timestamps must be the server's request time, so they can't be
+    // faked. The boost lasts BOOST_DURATION from boostStartedAt (the app
+    // computes the end), and boosts/{uid} only accepts a new boost once
+    // BOOST_COOLDOWN has passed. Keep in sync with lib/services/boost_service.dart.
+    function boostCooldown() {
+      return duration.value(24, 'h');
+    }
+
+    function validBoostStart(uid) {
+      return request.resource.data.boostStartedAt == request.time
+        && getAfter(docPath('boosts', uid)).data.lastBoostAt == request.time;
+    }
+
+    match /boosts/{userId} {
+      allow read: if signedIn() && me() == userId;
+      allow create, update: if verified()
+        && me() == userId
+        && request.resource.data.keys().hasOnly(['lastBoostAt', 'totalBoosts'])
+        && request.resource.data.lastBoostAt == request.time
+        && (resource == null
+            || resource.data.lastBoostAt + boostCooldown() <= request.time)
+        && request.resource.data.totalBoosts
+             == (resource == null ? 1 : resource.data.totalBoosts + 1)
+        && get(docPath('users', userId)).data.isProfileComplete == true
+        && getAfter(docPath('users', userId)).data.boostStartedAt == request.time;
+      allow delete: if false;
     }
 
     // ---------- usernames (uniqueness) ----------

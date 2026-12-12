@@ -79,7 +79,7 @@ class AuthMethods {
   }
 
   /// Creates the Firebase account. AuthGate then shows VerifyEmailPage, which
-  /// emails a one-time code to the college address (EmailOtpService). The
+  /// emails a Firebase verification link to the college address. The
   /// profile itself is created after the email is verified (see
   /// ProfileService.completeProfile), so a half-finished signup can always be
   /// resumed by logging in.

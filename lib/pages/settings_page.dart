@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../resources/auth_method.dart';
 import '../services/account_service.dart';
+import '../services/like_service.dart';
 
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
@@ -11,7 +13,6 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -73,7 +74,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ],
             ),
-            const SizedBox(height: 30),
+            const SizedBox(height: 20),
+
+            // Testing tools: never shown in release builds.
+            if (kDebugMode) ...[
+              _buildSettingsSection(
+                'Testing (debug only)',
+                [
+                  _buildSettingsTile(
+                    icon: Icons.restart_alt_rounded,
+                    title: 'Reset passed profiles',
+                    subtitle: 'Show people you passed on in Discover again',
+                    onTap: _showResetPassesDialog,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 20),
+            ],
+            const SizedBox(height: 10),
 
             // Logout Button
             _buildLogoutButton(),
@@ -90,6 +108,62 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
       ),
     );
+  }
+
+  Future<void> _showResetPassesDialog() async {
+    final controller = TextEditingController(text: 'Noida');
+    final location = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reset passed profiles'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'People you passed on whose location contains this text will '
+              'show in Discover again. Leave it empty to reset every pass.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              decoration: const InputDecoration(
+                labelText: 'Location',
+                hintText: 'e.g. Noida',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, controller.text),
+            child: const Text('Reset'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (location == null || !mounted) return;
+
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final count = await LikeService.resetPasses(locationContains: location);
+      final where = location.trim().isEmpty ? '' : ' in "${location.trim()}"';
+      messenger.showSnackBar(SnackBar(
+        content: Text(count == 0
+            ? 'No passed profiles$where to reset'
+            : 'Reset $count passed profile${count == 1 ? '' : 's'}$where. '
+                'Pull to refresh Discover.'),
+      ));
+    } catch (e) {
+      messenger.showSnackBar(
+        SnackBar(content: Text('Could not reset passes: $e')),
+      );
+    }
   }
 
   Widget _buildSettingsSection(String title, List<Widget> children) {

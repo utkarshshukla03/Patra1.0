@@ -15,6 +15,9 @@ What it does:
      gate only accept profiles with this flag; the old signup flow often left
      it false or missing, which hid those people from everyone's feed.
      Profiles that are still incomplete are listed with what they lack.
+  6. users/{uid}: removes the old client-set boost fields (isBoostActive,
+     boostStartTime, boostExpiryTime). Boosts now use `boostStartedAt`,
+     which firestore.rules only accept as part of a valid boost.
 
 It is a dry run by default and only prints what it would change.
 
@@ -27,6 +30,9 @@ Usage:
   # Only step 5 (profile completion), dry run then for real:
   python3 scripts/migrate_privacy.py --only profile-completion
   python3 scripts/migrate_privacy.py --only profile-completion --apply
+
+  # Only step 6 (old boost fields):
+  python3 scripts/migrate_privacy.py --only legacy-boosts
 """
 
 import argparse
@@ -193,11 +199,23 @@ def migrate_profile_completion(db, w):
           f"{incomplete} left incomplete")
 
 
+LEGACY_BOOST_FIELDS = ("isBoostActive", "boostStartTime", "boostExpiryTime")
+
+
+def migrate_legacy_boosts(db, w):
+    for doc in db.collection("users").stream():
+        data = doc.to_dict() or {}
+        present = [f for f in LEGACY_BOOST_FIELDS if f in data]
+        if present:
+            w.update(doc.reference, {f: firestore.DELETE_FIELD for f in present})
+
+
 STEPS = {
     "users": migrate_users,
     "snapshots": migrate_snapshots,
     "stories": migrate_stories,
     "profile-completion": migrate_profile_completion,
+    "legacy-boosts": migrate_legacy_boosts,
 }
 
 

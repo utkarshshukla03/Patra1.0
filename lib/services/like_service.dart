@@ -154,11 +154,59 @@ class LikeService {
     }
   }
 
+  /// Testing helper: forget the current user's passes so those people show up
+  /// in Discover again. With [locationContains], only passes on people whose
+  /// profile location contains that text (case-insensitive). Returns how many
+  /// passes were removed.
+  static Future<int> resetPasses({String? locationContains}) async {
+    final me = _auth.currentUser?.uid;
+    if (me == null) return 0;
+
+    final passes =
+        await _dislikes.where('fromUserId', isEqualTo: me).loggedGet();
+    var toRemove = passes.docs;
+
+    final filter = locationContains?.trim().toLowerCase() ?? '';
+    if (filter.isNotEmpty) {
+      final profiles = await Future.wait(passes.docs.map((pass) {
+        final target = pass.data()['toUserId'];
+        return target is String
+            ? _firestore.collection('users').doc(target).loggedGet()
+            : Future<DocumentSnapshot<Map<String, dynamic>>?>.value(null);
+      }));
+      toRemove = [
+        for (var i = 0; i < passes.docs.length; i++)
+          if ((profiles[i]?.data()?['location'] as String? ?? '')
+              .toLowerCase()
+              .contains(filter))
+            passes.docs[i],
+      ];
+    }
+
+    // Firestore batches hold at most 500 writes.
+    for (var start = 0; start < toRemove.length; start += 400) {
+      final batch = _firestore.batch();
+      for (final pass in toRemove.skip(start).take(400)) {
+        batch.delete(pass.reference);
+      }
+      await batch.loggedCommit('reset passes');
+    }
+    return toRemove.length;
+  }
+
   /// Ids of everyone the current user has already liked, super liked or
   /// passed on. Three queries total, regardless of how many users exist.
   static Future<Set<String>> getSwipedUserIds() async {
+    final swipes = await getSwipesByType();
+    return {...swipes.liked, ...swipes.passed};
+  }
+
+  /// The current user's swipes split into liked (likes and super likes) and
+  /// passed (dislikes).
+  static Future<({Set<String> liked, Set<String> passed})>
+      getSwipesByType() async {
     final currentUser = _auth.currentUser;
-    if (currentUser == null) return {};
+    if (currentUser == null) return (liked: <String>{}, passed: <String>{});
 
     final results = await Future.wait([
       _likes.where('fromUserId', isEqualTo: currentUser.uid).loggedGet(),
@@ -166,11 +214,15 @@ class LikeService {
       _dislikes.where('fromUserId', isEqualTo: currentUser.uid).loggedGet(),
     ]);
 
-    return {
-      for (final snapshot in results)
-        for (final doc in snapshot.docs)
-          if (doc.data()['toUserId'] is String) doc.data()['toUserId'] as String,
-    };
+    Set<String> targets(Iterable<QuerySnapshot<Map<String, dynamic>>> snaps) =>
+        {
+          for (final snapshot in snaps)
+            for (final doc in snapshot.docs)
+              if (doc.data()['toUserId'] is String)
+                doc.data()['toUserId'] as String,
+        };
+
+    return (liked: targets(results.take(2)), passed: targets([results[2]]));
   }
 
   /// Raw stream of incoming likes and super likes (newest first). Use
@@ -213,7 +265,9 @@ class LikeService {
         List<Map<String, dynamic>>>(
       [
         _likes.where('toUserId', isEqualTo: currentUser.uid).loggedSnapshots(),
-        _superLikes.where('toUserId', isEqualTo: currentUser.uid).loggedSnapshots(),
+        _superLikes
+            .where('toUserId', isEqualTo: currentUser.uid)
+            .loggedSnapshots(),
       ],
       (index, snapshot) {
         if (index == 0) {

@@ -398,6 +398,35 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
 
+              if (_discoveryService.isBoosted(user.uid))
+                Positioned(
+                  top: 16,
+                  left: 16,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFB300),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.bolt_rounded, size: 16, color: Colors.white),
+                        SizedBox(width: 4),
+                        Text(
+                          'Boosted',
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+
               // Gradient overlay for text readability
               Positioned(
                 left: 0,
@@ -524,7 +553,6 @@ class _HomePageState extends State<HomePage> {
                   ),
                 ),
               ),
-
             ],
           ),
         ),

@@ -91,3 +91,5 @@ data/
 dataconnect/
 data_seed/
 del-user/
+# Node dependencies (functions/, firestore-tests/)
+node_modules/
