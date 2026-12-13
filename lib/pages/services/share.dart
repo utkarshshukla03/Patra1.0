@@ -228,13 +228,6 @@ class _ShareProfileState extends State<ShareProfile> {
                 ),
                 const SizedBox(height: AppSpacing.xl),
                 const _HowItWorks(),
-                const SizedBox(height: AppSpacing.lg),
-                AppButton.secondary(
-                  label: 'Scan someone\'s code',
-                  icon: Icons.qr_code_scanner_rounded,
-                  expand: true,
-                  onPressed: _scan,
-                ),
               ],
             ),
           ),
