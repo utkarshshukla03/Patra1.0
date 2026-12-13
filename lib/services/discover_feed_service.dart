@@ -116,8 +116,13 @@ class DiscoverFeedService {
   }
 
   /// Converts a Firestore story into the model the viewer and map use.
-  /// [viewerId] marks whether that person has already watched it.
-  static UserStory toUserStory(Story story, {String? viewerId}) => UserStory(
+  /// [seen] holds the ids of stories the viewer has already watched
+  /// ([StoryService.viewedStoryIds]).
+  static UserStory toUserStory(
+    Story story, {
+    Set<String> seen = const {},
+  }) =>
+      UserStory(
         id: story.id,
         userId: story.userId,
         username: story.username,
@@ -130,22 +135,21 @@ class DiscoverFeedService {
           longitude: story.location.longitude,
           locationName: story.location.locationName,
         ),
-        isViewed: viewerId != null && story.viewedBy.contains(viewerId),
-        viewedBy: story.viewedBy,
+        isViewed: seen.contains(story.id),
       );
 
   /// Groups stories by author, each author's stories oldest first (the
-  /// order they are watched in). Authors with something unwatched by
-  /// [viewerId] come first, newest first; fully watched ones go last.
+  /// order they are watched in). Authors with something not in [seen]
+  /// come first, newest first; fully watched ones go last.
   static List<List<UserStory>> storiesByAuthor(
     List<Story> stories, {
-    String? viewerId,
+    Set<String> seen = const {},
   }) {
     final byUser = <String, List<UserStory>>{};
     for (final story in stories) {
       byUser
           .putIfAbsent(story.userId, () => [])
-          .add(toUserStory(story, viewerId: viewerId));
+          .add(toUserStory(story, seen: seen));
     }
     final groups = [
       for (final group in byUser.values) group.reversed.toList(),

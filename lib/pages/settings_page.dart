@@ -1,13 +1,18 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../config/app_links.dart';
 import '../services/account_service.dart';
 import '../services/like_service.dart';
+import '../services/push_notification_service.dart';
 import '../theme/theme.dart';
+import '../theme/theme_controller.dart';
 import '../widgets/ui/ui.dart';
 import 'blocked_users_page.dart';
 import 'change_password_page.dart';
+import 'notification_settings_page.dart';
 
 /// What [SettingsPage] returns when the user taps "Edit profile", so the
 /// profile page can switch into edit mode.
@@ -58,6 +63,24 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ],
             ),
+            const AppearanceSettingsGroup(),
+            if (PushNotificationService.supported)
+              SettingsGroup(
+                title: 'Notifications',
+                children: [
+                  SettingsTile(
+                    icon: Icons.notifications_none_rounded,
+                    title: 'Push notifications',
+                    subtitle: 'Matches, messages and likes',
+                    onTap: () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => const NotificationSettingsPage(),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             SettingsGroup(
               title: 'Privacy & safety',
               children: [
@@ -85,6 +108,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ],
             ),
+            const LegalLinksGroup(),
             // Testing tools: never shown in release builds.
             if (kDebugMode)
               SettingsGroup(
@@ -159,6 +183,8 @@ class _SettingsPageState extends State<SettingsPage> {
 
     setState(() => _signingOut = true);
     try {
+      // While still signed in: stop this phone getting their notifications.
+      await PushNotificationService.unregister();
       await FirebaseAuth.instance.signOut();
       if (!mounted) return;
       // AuthGate shows the login page once signed out.
@@ -276,6 +302,114 @@ class SettingsGroup extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Light, dark, or the same as the phone. Applies right away and is
+/// remembered on this device.
+class AppearanceSettingsGroup extends StatelessWidget {
+  /// Defaults to [ThemeController.instance]; tests pass their own.
+  final ThemeController? controller;
+
+  const AppearanceSettingsGroup({super.key, this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final controller = this.controller ?? ThemeController.instance;
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: controller,
+      builder: (context, mode, _) => SettingsGroup(
+        title: 'Appearance',
+        children: [
+          SettingsTile(
+            icon: ThemeController.icon(mode),
+            title: 'Theme',
+            subtitle: ThemeController.label(mode),
+            onTap: () => _choose(context, controller, mode),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _choose(
+    BuildContext context,
+    ThemeController controller,
+    ThemeMode current,
+  ) async {
+    final choice = await showAppActionSheet<ThemeMode>(
+      context,
+      title: 'Theme',
+      options: [
+        for (final mode in const [
+          ThemeMode.system,
+          ThemeMode.light,
+          ThemeMode.dark,
+        ])
+          AppSheetOption(
+            value: mode,
+            icon: ThemeController.icon(mode),
+            label: ThemeController.label(mode),
+            selected: mode == current,
+          ),
+      ],
+    );
+    if (choice != null && choice != current) await controller.set(choice);
+  }
+}
+
+/// "Terms of Service" and "Privacy Policy", opened in the browser. Hidden
+/// until the URLs are filled in ([AppLinks]); a blank one is left out.
+class LegalLinksGroup extends StatelessWidget {
+  final String termsUrl;
+  final String privacyUrl;
+
+  /// Opens a link; returns false if it couldn't. Defaults to the browser.
+  final Future<bool> Function(Uri url)? openUrl;
+
+  const LegalLinksGroup({
+    super.key,
+    this.termsUrl = AppLinks.termsUrl,
+    this.privacyUrl = AppLinks.privacyUrl,
+    this.openUrl,
+  });
+
+  static Future<bool> _launch(Uri url) =>
+      launchUrl(url, mode: LaunchMode.externalApplication);
+
+  @override
+  Widget build(BuildContext context) {
+    final links = [
+      if (termsUrl.trim().isNotEmpty)
+        (Icons.description_outlined, 'Terms of Service', termsUrl.trim()),
+      if (privacyUrl.trim().isNotEmpty)
+        (Icons.privacy_tip_outlined, 'Privacy Policy', privacyUrl.trim()),
+    ];
+    if (links.isEmpty) return const SizedBox.shrink();
+    return SettingsGroup(
+      title: 'Legal',
+      children: [
+        for (final (icon, title, url) in links)
+          SettingsTile(
+            icon: icon,
+            title: title,
+            onTap: () => _open(context, url),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _open(BuildContext context, String url) async {
+    final uri = Uri.tryParse(url);
+    var opened = false;
+    try {
+      if (uri != null) opened = await (openUrl ?? _launch)(uri);
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && context.mounted) {
+      AppSnackbar.error(context, "Couldn't open the link. Try again.");
+    }
   }
 }
 

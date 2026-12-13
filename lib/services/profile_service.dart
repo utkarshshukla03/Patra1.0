@@ -69,8 +69,10 @@ class ProfileService {
       throw ArgumentError('You must be at least ${ProfileUtils.minimumAge}.');
     }
 
-    final photoUrls =
-        await CloudinaryService().uploadMultipleImagesFromXFiles(photos);
+    final photoUrls = await CloudinaryService().uploadMultipleImagesFromXFiles(
+      photos,
+      folder: CloudinaryService.profileFolder(user.uid),
+    );
     final failedUploads = photos.length - photoUrls.length;
 
     final lower = username.trim().toLowerCase();

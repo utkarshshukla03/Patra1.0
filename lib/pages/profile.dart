@@ -245,10 +245,15 @@ class _ProfilePageState extends State<ProfilePage> {
 
   /// Uploads new photos and keeps saved URLs, in the order shown.
   Future<List<String>> _uploadPhotos() async {
+    final uid = auth.FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null) throw const _PhotoUploadException();
     final cloudinary = CloudinaryService();
     final urls = await Future.wait(_photos.map((photo) async {
       if (photo is String) return photo;
-      return cloudinary.uploadImageFromXFile(photo as XFile);
+      return cloudinary.uploadImageFromXFile(
+        photo as XFile,
+        folder: CloudinaryService.profileFolder(uid),
+      );
     }));
     if (urls.any((url) => url == null || url.isEmpty)) {
       throw const _PhotoUploadException();
@@ -340,7 +345,7 @@ class _ProfilePageState extends State<ProfilePage> {
     // The stream is newest first; watch them in the order they were posted.
     final stories = [
       for (final story in _stories.reversed)
-        DiscoverFeedService.toUserStory(story, viewerId: uid),
+        DiscoverFeedService.toUserStory(story),
     ];
     Navigator.push(
       context,

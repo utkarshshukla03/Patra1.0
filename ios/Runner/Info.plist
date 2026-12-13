@@ -34,6 +34,10 @@
 	<string>The camera plugin requests microphone access for video capture. Patra does not record audio.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Patra needs access to your photos so you can add them to your profile and stories.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>remote-notification</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

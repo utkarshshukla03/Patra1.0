@@ -97,10 +97,11 @@ class _CampusMapPageState extends State<CampusMapPage> {
     Navigator.of(context).push(MaterialPageRoute(
       fullscreenDialog: true,
       builder: (_) => StoryViewer(
-        stories: point.stories,
+        // Everyone who posted here, one person after another.
+        groups: StoryViewer.groupByAuthor(point.stories),
         // Blocked from the viewer: take their pins off the map.
-        onAuthorRemoved: () => setState(() {
-          _hidden.addAll(point.stories.map((s) => s.userId));
+        onAuthorRemoved: (userId) => setState(() {
+          _hidden.add(userId);
           _rebuildPoints();
         }),
       ),

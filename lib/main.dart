@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'firebase_options.dart';
 import 'services/config_service.dart';
 import 'theme/theme.dart';
+import 'theme/theme_controller.dart';
 import 'utils/api_logger.dart';
 import 'widgets/auth_gate.dart';
 
@@ -36,6 +37,9 @@ void main() async {
     // Validate configuration
     ConfigService.validateConfiguration();
 
+    // Light / dark / same as phone, as chosen in Settings.
+    await ThemeController.instance.load();
+
     // Expired stories are filtered out by queries; deleting them is a
     // server-side job (Firestore TTL policy on `expiresAt`).
 
@@ -44,6 +48,7 @@ void main() async {
     print('❌ Error during app initialization: $e');
     runApp(MaterialApp(
       theme: AppTheme.light,
+      darkTheme: AppTheme.dark,
       home: Scaffold(
         appBar: AppBar(title: Text('Configuration Error')),
         body: Center(
@@ -69,16 +74,18 @@ class MyApp extends StatelessWidget {
   // This widget is the root of your application.
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      debugShowCheckedModeBanner: false,
-      title: 'Patra',
-      theme: AppTheme.light,
-      darkTheme: AppTheme.dark,
-      // Most screens still hardcode light colours, so dark mode stays off
-      // until they read from the theme. Switch to ThemeMode.system then.
-      themeMode: ThemeMode.light,
-      // AuthGate picks login / verify email / profile setup / main app.
-      home: const AuthGate(),
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: ThemeController.instance,
+      builder: (context, themeMode, _) => MaterialApp(
+        debugShowCheckedModeBanner: false,
+        title: 'Patra',
+        theme: AppTheme.light,
+        darkTheme: AppTheme.dark,
+        // Settings → Appearance; follows the phone by default.
+        themeMode: themeMode,
+        // AuthGate picks login / verify email / profile setup / main app.
+        home: const AuthGate(),
+      ),
     );
   }
 }

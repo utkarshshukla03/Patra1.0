@@ -9,9 +9,11 @@ class Story {
   final String storyText;
   final DateTime timestamp;
   final StoryLocation location;
-  final bool isViewed;
   final DateTime expiresAt;
-  final List<String> viewedBy;
+
+  // Who watched a story is not stored on the story (anyone can read it):
+  // each view is a doc in stories/{id}/views/{viewerUid} that only the
+  // owner can list. See StoryService.markStoryAsViewed.
 
   const Story({
     required this.id,
@@ -22,9 +24,7 @@ class Story {
     required this.storyText,
     required this.timestamp,
     required this.location,
-    required this.isViewed,
     required this.expiresAt,
-    this.viewedBy = const [],
   });
 
   // Convert Story to Map for Firestore
@@ -38,9 +38,7 @@ class Story {
       'storyText': storyText,
       'timestamp': Timestamp.fromDate(timestamp),
       'location': location.toMap(),
-      'isViewed': isViewed,
       'expiresAt': Timestamp.fromDate(expiresAt),
-      'viewedBy': viewedBy,
     };
   }
 
@@ -55,10 +53,8 @@ class Story {
       storyText: map['storyText'] ?? '',
       timestamp: (map['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now(),
       location: StoryLocation.fromMap(map['location'] ?? {}),
-      isViewed: map['isViewed'] ?? false,
       expiresAt: (map['expiresAt'] as Timestamp?)?.toDate() ??
           DateTime.now().add(const Duration(hours: 24)),
-      viewedBy: List<String>.from(map['viewedBy'] ?? []),
     );
   }
 
@@ -100,9 +96,7 @@ class Story {
     String? storyText,
     DateTime? timestamp,
     StoryLocation? location,
-    bool? isViewed,
     DateTime? expiresAt,
-    List<String>? viewedBy,
   }) {
     return Story(
       id: id ?? this.id,
@@ -113,9 +107,7 @@ class Story {
       storyText: storyText ?? this.storyText,
       timestamp: timestamp ?? this.timestamp,
       location: location ?? this.location,
-      isViewed: isViewed ?? this.isViewed,
       expiresAt: expiresAt ?? this.expiresAt,
-      viewedBy: viewedBy ?? this.viewedBy,
     );
   }
 

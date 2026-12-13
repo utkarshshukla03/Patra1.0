@@ -45,13 +45,12 @@ class AppBadge extends StatelessWidget {
     final (Color bg, Color fg) = switch (tone) {
       AppBadgeTone.brand => (colors.primary, colors.onPrimary),
       AppBadgeTone.boost => (patra.boost, patra.onBoost),
-      AppBadgeTone.superLike => (patra.superLike, Colors.white),
-      AppBadgeTone.verified => (patra.verified, Colors.white),
-      AppBadgeTone.success => (patra.success, Colors.white),
-      AppBadgeTone.neutral => (
-          colors.surfaceContainerHigh,
-          colors.onSurface
-        ),
+      // These colours turn light in dark mode, so pick the text colour
+      // from the background instead of always using white.
+      AppBadgeTone.superLike => (patra.superLike, onColor(patra.superLike)),
+      AppBadgeTone.verified => (patra.verified, onColor(patra.verified)),
+      AppBadgeTone.success => (patra.success, onColor(patra.success)),
+      AppBadgeTone.neutral => (colors.surfaceContainerHigh, colors.onSurface),
     };
 
     return Container(

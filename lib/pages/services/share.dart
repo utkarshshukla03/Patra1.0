@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
+import '../../services/like_service.dart';
 import '../../services/qr_share_service.dart';
 import '../profile_modal.dart';
 import '../qr_scanner_page.dart';
@@ -15,9 +16,22 @@ import '../../widgets/user_avatar.dart';
 /// Opens a scanner and returns what it read, or null if the user backed out.
 typedef QrScan = Future<String?> Function(BuildContext context);
 
-/// Shows the scanned person's profile. [onLike] sends them a like.
-typedef ScannedProfileOpener = Future<void> Function(
-    BuildContext context, String userId, VoidCallback onLike);
+/// Shows the scanned person's profile. [connection] says whether they can
+/// be liked (then [onLike] sends the like) or are already liked or matched.
+typedef ScannedProfileOpener = Future<void> Function(BuildContext context,
+    String userId, ScanConnection connection, VoidCallback onLike);
+
+/// Opens the scanned profile: with a Like button if they can be liked,
+/// otherwise saying where things stand (matched offers "Send a message").
+Future<void> openScannedProfile(BuildContext context, String userId,
+        ScanConnection connection, VoidCallback onLike) =>
+    ProfileModal.showForUserId(
+      context,
+      userId,
+      onLike: connection.canLike ? onLike : null,
+      matchId: connection.matchId,
+      connection: connection.kind,
+    );
 
 /// The user id in a scanned Patra code (`patra_user:<uid>`), or null after
 /// telling the user why it can't be used.
@@ -47,13 +61,13 @@ String? scannedUserId(
 
 /// Sends a like to someone found by scanning their code, and says how it
 /// went. Returns true if the like was sent. [sendLike] defaults to
-/// [QRShareService.sendLikeRequest].
+/// [LikeService.sendLike]. Check [QRShareService.connectionTo] first.
 Future<bool> likeScannedUser(
   BuildContext context,
   String userId, {
   Future<bool> Function(String userId)? sendLike,
 }) async {
-  final ok = await (sendLike ?? QRShareService.sendLikeRequest)(userId);
+  final ok = await (sendLike ?? LikeService.sendLike)(userId);
   if (!context.mounted) return ok;
   if (ok) {
     HapticFeedback.lightImpact();
@@ -62,11 +76,7 @@ Future<bool> likeScannedUser(
       'Like sent. If they like you back, it\'s a match.',
     );
   } else {
-    AppSnackbar.error(
-      context,
-      'Couldn\'t send a like. You may have already liked or matched with '
-      'them.',
-    );
+    AppSnackbar.error(context, 'Couldn\'t send a like. Try again.');
   }
   return ok;
 }
@@ -82,6 +92,7 @@ Future<bool> likeScannedUser(
 class ShareProfile extends StatefulWidget {
   final Future<Map<String, dynamic>?> Function()? loadProfile;
   final QrScan? onScan;
+  final Future<ScanConnection> Function(String userId)? checkConnection;
   final ScannedProfileOpener? openProfile;
   final Future<bool> Function(String userId)? sendLike;
 
@@ -89,6 +100,7 @@ class ShareProfile extends StatefulWidget {
     super.key,
     this.loadProfile,
     this.onScan,
+    this.checkConnection,
     this.openProfile,
     this.sendLike,
   });
@@ -100,6 +112,9 @@ class ShareProfile extends StatefulWidget {
 class _ShareProfileState extends State<ShareProfile> {
   Map<String, dynamic>? _profile;
   bool _loading = true;
+
+  /// Looking up the scanned person (already liked? matched?).
+  bool _checking = false;
 
   @override
   void initState() {
@@ -138,14 +153,18 @@ class _ShareProfileState extends State<ShareProfile> {
     );
     if (userId == null) return;
 
+    setState(() => _checking = true);
+    final connection =
+        await (widget.checkConnection ?? QRShareService.connectionTo)(userId);
+    if (!mounted) return;
+    setState(() => _checking = false);
+
     void like() {
       if (mounted) likeScannedUser(context, userId, sendLike: widget.sendLike);
     }
 
-    final open = widget.openProfile ??
-        (BuildContext c, String id, VoidCallback onLike) =>
-            ProfileModal.showForUserId(c, id, onLike: onLike);
-    await open(context, userId, like);
+    await (widget.openProfile ?? openScannedProfile)(
+        context, userId, connection, like);
   }
 
   @override
@@ -158,9 +177,18 @@ class _ShareProfileState extends State<ShareProfile> {
             IconButton(
               icon: const Icon(Icons.qr_code_scanner_rounded),
               tooltip: 'Scan a code',
-              onPressed: _scan,
+              onPressed: _checking ? null : _scan,
             ),
         ],
+        bottom: _checking
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(3),
+                child: LinearProgressIndicator(
+                  minHeight: 3,
+                  semanticsLabel: 'Opening their profile',
+                ),
+              )
+            : null,
       ),
       body: _body(),
     );

@@ -12,26 +12,51 @@ import 'story_glass.dart';
 import 'ui/ui.dart';
 import 'user_avatar.dart';
 
-/// Full-screen viewer for one person's stories, oldest first.
+/// Full-screen viewer for stories, oldest first, one person after another.
+///
+/// Pass one person's [stories], or several people's [groups] to play them
+/// in a row: after someone's last story the next person starts at their
+/// first unseen story, and the viewer closes after the last person.
 ///
 /// - Tap the right side (or anywhere but the left third) for the next
-///   story, the left third for the previous one. Hold to pause. Swipe down
-///   to close.
+///   story, the left third for the previous one (going back past someone's
+///   first story shows the previous person's last). Swipe left or right to
+///   skip to the next or previous person. Hold to pause. Swipe down to
+///   close.
 /// - The timer waits for each photo to load, and pauses while a sheet or
 ///   dialog is open.
 /// - With a screen reader on, stories don't advance by themselves; "Next
 ///   story" and "Previous story" are offered as actions.
-/// - Your own stories show who has seen them and can be deleted. Someone
+/// - Your own stories show how many people saw them and can be deleted. Someone
 ///   else's show their profile, Report and Block.
 class StoryViewer extends StatefulWidget {
+  /// Splits [stories] into one list per author, keeping their order.
+  static List<List<UserStory>> groupByAuthor(List<UserStory> stories) {
+    final byAuthor = <String, List<UserStory>>{};
+    for (final story in stories) {
+      byAuthor.putIfAbsent(story.userId, () => []).add(story);
+    }
+    return byAuthor.values.toList();
+  }
+
+  /// One person's stories. Ignored when [groups] is set.
   final List<UserStory> stories;
+
+  /// Several people's stories, one list per person, played in order.
+  final List<List<UserStory>>? groups;
+
+  /// Which of [groups] to start with.
+  final int initialGroupIndex;
+
+  /// Which story to start on in the first person's stories.
   final int initialStoryIndex;
 
   /// The signed-in user. Defaults to the Firebase user; tests pass one.
   final String? viewerId;
 
-  /// Runs after the author was blocked from here (the viewer has closed).
-  final VoidCallback? onAuthorRemoved;
+  /// Runs with the author's id after they were blocked from here. The
+  /// viewer moves on to the next person, or closes if there's no one left.
+  final ValueChanged<String>? onAuthorRemoved;
 
   /// Deletes one of your stories. Defaults to [StoryService.deleteStory].
   final Future<bool> Function(UserStory story)? deleteStory;
@@ -40,16 +65,23 @@ class StoryViewer extends StatefulWidget {
   /// [StoryService.markStoryAsViewed].
   final void Function(String storyId)? markViewed;
 
+  /// How many people watched one of your stories. Defaults to
+  /// [StoryService.viewCount].
+  final Future<int> Function(String storyId)? viewCount;
+
   final Duration storyDuration;
 
   const StoryViewer({
     super.key,
-    required this.stories,
+    this.stories = const [],
+    this.groups,
+    this.initialGroupIndex = 0,
     this.initialStoryIndex = 0,
     this.viewerId,
     this.onAuthorRemoved,
     this.deleteStory,
     this.markViewed,
+    this.viewCount,
     this.storyDuration = const Duration(seconds: 5),
   });
 
@@ -60,7 +92,8 @@ class StoryViewer extends StatefulWidget {
 class _StoryViewerState extends State<StoryViewer>
     with SingleTickerProviderStateMixin {
   late final AnimationController _progress;
-  late List<UserStory> _stories;
+  late List<List<UserStory>> _groups;
+  late int _group;
   late int _index;
   late final String? _viewerId;
 
@@ -70,6 +103,10 @@ class _StoryViewerState extends State<StoryViewer>
   bool _closing = false;
   bool _deleting = false;
 
+  final _marked = <String>{}; // stories recorded as watched this time
+  final _viewCounts = <String, Future<int>>{};
+
+  List<UserStory> get _stories => _groups[_group];
   UserStory get _story => _stories[_index];
   bool get _isOwner => _viewerId != null && _viewerId == _story.userId;
   String get _name => TextUtils.formatUsername(_story.username);
@@ -80,7 +117,12 @@ class _StoryViewerState extends State<StoryViewer>
   void initState() {
     super.initState();
     _viewerId = widget.viewerId ?? _currentUid();
-    _stories = List.of(widget.stories);
+    _groups = [
+      for (final group in widget.groups ?? [widget.stories])
+        if (group.isNotEmpty) List.of(group),
+    ];
+    assert(_groups.isNotEmpty, 'StoryViewer needs at least one story');
+    _group = widget.initialGroupIndex.clamp(0, _groups.length - 1);
     _index = widget.initialStoryIndex.clamp(0, _stories.length - 1);
     _progress = AnimationController(vsync: this, duration: widget.storyDuration)
       ..addStatusListener((status) {
@@ -115,14 +157,28 @@ class _StoryViewerState extends State<StoryViewer>
     _progress.value = 0;
     _imageReady = false;
     final story = _story;
-    if (!_isOwner && !story.isViewed) {
+    if (!_isOwner && !story.isViewed && _marked.add(story.id)) {
       (widget.markViewed ?? StoryService.markStoryAsViewed)(story.id);
     }
   }
 
+  /// Where to start in someone's stories: the first one not seen yet.
+  static int _firstUnseen(List<UserStory> group) {
+    final i = group.indexWhere((s) => !s.isViewed);
+    return i < 0 ? 0 : i;
+  }
+
   void _precacheNext() {
-    if (_index + 1 >= _stories.length) return;
-    final url = _stories[_index + 1].storyImage;
+    final UserStory next;
+    if (_index + 1 < _stories.length) {
+      next = _stories[_index + 1];
+    } else if (_group + 1 < _groups.length) {
+      final group = _groups[_group + 1];
+      next = group[_firstUnseen(group)];
+    } else {
+      return;
+    }
+    final url = next.storyImage;
     if (url.isNotEmpty) {
       precacheImage(NetworkImage(url), context, onError: (_, __) {});
     }
@@ -150,13 +206,17 @@ class _StoryViewerState extends State<StoryViewer>
 
   void _goTo(int index) {
     if (index < 0) {
-      // Restart the first story rather than closing.
-      _progress.value = 0;
-      _syncTimer();
+      if (_group > 0) {
+        _showPerson(_group - 1, atEnd: true);
+      } else {
+        // Restart the very first story rather than closing.
+        _progress.value = 0;
+        _syncTimer();
+      }
       return;
     }
     if (index >= _stories.length) {
-      _close();
+      _nextPerson();
       return;
     }
     setState(() => _index = index);
@@ -166,6 +226,57 @@ class _StoryViewerState extends State<StoryViewer>
 
   void _next() => _goTo(_index + 1);
   void _previous() => _goTo(_index - 1);
+
+  /// Shows person [group]: their first unseen story, or their last one
+  /// when coming back from the person after them.
+  void _showPerson(int group, {bool atEnd = false}) {
+    setState(() {
+      _group = group;
+      _index = atEnd ? _stories.length - 1 : _firstUnseen(_stories);
+    });
+    _onStoryShown();
+    _precacheNext();
+  }
+
+  void _nextPerson() {
+    if (_group + 1 < _groups.length) {
+      _showPerson(_group + 1);
+    } else {
+      _close();
+    }
+  }
+
+  void _previousPerson() {
+    if (_group > 0) {
+      _showPerson(_group - 1);
+    } else {
+      _goTo(-1);
+    }
+  }
+
+  /// After blocking someone: drop their stories and carry on with the
+  /// next person, or close if there's no one left.
+  void _removeCurrentAuthor() {
+    final authorId = _story.userId;
+    widget.onAuthorRemoved?.call(authorId);
+    if (!mounted) return;
+    final remaining = [
+      for (final group in _groups)
+        if (group.first.userId != authorId) group,
+    ];
+    if (remaining.isEmpty) {
+      _close();
+      return;
+    }
+    final nextGroup = _group.clamp(0, remaining.length - 1);
+    setState(() {
+      _groups = remaining;
+      _group = nextGroup;
+      _index = _firstUnseen(_stories);
+    });
+    _onStoryShown();
+    _precacheNext();
+  }
 
   void _setHolding(bool holding) {
     if (_holding == holding) return;
@@ -200,10 +311,7 @@ class _StoryViewerState extends State<StoryViewer>
     await _paused(() => ProfileModal.showForUserId(
           context,
           _story.userId,
-          onRemoved: () {
-            _close();
-            widget.onAuthorRemoved?.call();
-          },
+          onRemoved: _removeCurrentAuthor,
         ));
   }
 
@@ -234,10 +342,7 @@ class _StoryViewerState extends State<StoryViewer>
           userName: _name,
           onViewProfile: _openProfile,
         ));
-    if (removed && mounted) {
-      _close();
-      widget.onAuthorRemoved?.call();
-    }
+    if (removed && mounted) _removeCurrentAuthor();
   }
 
   Future<void> _delete(UserStory story) async {
@@ -264,11 +369,22 @@ class _StoryViewerState extends State<StoryViewer>
     AppSnackbar.show(context, 'Story deleted');
     final remaining = [..._stories]..removeWhere((s) => s.id == story.id);
     if (remaining.isEmpty) {
-      _close();
+      // That was their last story: move on to the next person, if any.
+      final others = [..._groups]..removeAt(_group);
+      if (others.isEmpty) {
+        _close();
+        return;
+      }
+      setState(() {
+        _groups = others;
+        _group = _group.clamp(0, others.length - 1);
+        _index = _firstUnseen(_stories);
+      });
+      _onStoryShown();
       return;
     }
     setState(() {
-      _stories = remaining;
+      _groups[_group] = remaining;
       _index = _index.clamp(0, remaining.length - 1);
     });
     _onStoryShown();
@@ -293,9 +409,15 @@ class _StoryViewerState extends State<StoryViewer>
               label: _storyLabel(story),
               customSemanticsActions: {
                 const CustomSemanticsAction(label: 'Next story'): _next,
-                if (_index > 0)
+                if (_index > 0 || _group > 0)
                   const CustomSemanticsAction(label: 'Previous story'):
                       _previous,
+                if (_group + 1 < _groups.length)
+                  const CustomSemanticsAction(label: 'Next person'):
+                      _nextPerson,
+                if (_group > 0)
+                  const CustomSemanticsAction(label: 'Previous person'):
+                      _previousPerson,
               },
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -306,6 +428,12 @@ class _StoryViewerState extends State<StoryViewer>
                 onLongPressCancel: () => _setHolding(false),
                 onVerticalDragEnd: (d) {
                   if ((d.primaryVelocity ?? 0) > 300) _close();
+                },
+                // Swipe left for the next person, right for the previous.
+                onHorizontalDragEnd: (d) {
+                  final velocity = d.primaryVelocity ?? 0;
+                  if (velocity < -300) _nextPerson();
+                  if (velocity > 300) _previousPerson();
                 },
                 child: _StoryPhoto(
                   key: ValueKey(story.id),
@@ -506,7 +634,21 @@ class _StoryViewerState extends State<StoryViewer>
   }
 
   Widget _buildSeenBy(UserStory story) {
-    final count = story.viewedBy.where((id) => id != _viewerId).length;
+    final count = _viewCounts.putIfAbsent(
+      story.id,
+      () => (widget.viewCount ?? StoryService.viewCount)(story.id),
+    );
+    return FutureBuilder<int>(
+      future: count,
+      builder: (context, snapshot) {
+        final count = snapshot.data;
+        if (count == null) return const SizedBox.shrink();
+        return _seenByPill(count);
+      },
+    );
+  }
+
+  Widget _seenByPill(int count) {
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.lg),
       child: GlassPill(

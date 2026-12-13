@@ -92,9 +92,10 @@ class AppButton extends StatelessWidget {
           colors.onPrimaryContainer
         ),
       AppButtonVariant.destructive => (colors.error, colors.onError),
-      AppButtonVariant.secondary ||
-      AppButtonVariant.text =>
-        (Colors.transparent, colors.primary),
+      AppButtonVariant.secondary || AppButtonVariant.text => (
+          Colors.transparent,
+          colors.primary
+        ),
     };
 
     var style = ButtonStyle(
@@ -129,8 +130,8 @@ class AppButton extends StatelessWidget {
     );
 
     final Widget button = switch (variant) {
-      AppButtonVariant.primary => FilledButton(
-          onPressed: effectiveOnPressed, style: style, child: child),
+      AppButtonVariant.primary =>
+        FilledButton(onPressed: effectiveOnPressed, style: style, child: child),
       AppButtonVariant.tonal => FilledButton.tonal(
           onPressed: effectiveOnPressed, style: style, child: child),
       AppButtonVariant.destructive => FilledButton(
@@ -149,8 +150,8 @@ class AppButton extends StatelessWidget {
         ),
       AppButtonVariant.secondary => OutlinedButton(
           onPressed: effectiveOnPressed, style: style, child: child),
-      AppButtonVariant.text => TextButton(
-          onPressed: effectiveOnPressed, style: style, child: child),
+      AppButtonVariant.text =>
+        TextButton(onPressed: effectiveOnPressed, style: style, child: child),
     };
 
     return Semantics(
@@ -220,7 +221,8 @@ class AppCircleButton extends StatelessWidget {
   /// Icon colour. Defaults to the theme's text colour.
   final Color? color;
 
-  /// Fill colour. Defaults to the surface colour.
+  /// Fill colour. Defaults to the surface colour (a lighter grey for
+  /// raised buttons in dark mode).
   final Color? backgroundColor;
 
   /// Overall diameter, at least 48.
@@ -242,10 +244,16 @@ class AppCircleButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.colors;
+    final dark = context.theme.brightness == Brightness.dark;
+    // Shadows don't show on dark backgrounds, so a raised button uses a
+    // lighter fill instead.
+    final fill = backgroundColor ??
+        (dark && elevated ? colors.surfaceContainerHighest : colors.surface);
     return DecoratedBox(
       decoration: BoxDecoration(
         shape: BoxShape.circle,
-        boxShadow: elevated && onPressed != null ? AppShadows.card : null,
+        boxShadow:
+            elevated && onPressed != null && !dark ? AppShadows.card : null,
       ),
       child: IconButton(
         tooltip: tooltip,
@@ -253,7 +261,7 @@ class AppCircleButton extends StatelessWidget {
         iconSize: size * 0.46,
         style: IconButton.styleFrom(
           fixedSize: Size.square(size),
-          backgroundColor: backgroundColor ?? colors.surface,
+          backgroundColor: fill,
           foregroundColor: color ?? colors.onSurface,
           disabledBackgroundColor: colors.surfaceContainerHigh,
         ),

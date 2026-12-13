@@ -10,8 +10,10 @@ rules_version = '2';
 // - matches/{id}                 new matches use id = "{smallerUid}_{largerUid}";
 //                                legacy matches have auto ids and are still readable
 // - blocks/{blockerUid_blockedUid}, reports/{autoId}
-// - stories/{id}
+// - stories/{id}, stories/{id}/views/{viewerUid}  views are owner-readable only
 // - boosts/{uid}                 boost cooldown ({lastBoostAt, totalBoosts}); see "boosts"
+// - users/{uid}/private/notifications  push tokens and choices (owner-only)
+// - account_deletions/{uid}     cleanup requests for the server; see "account deletion"
 //
 // Firebase UIDs never contain "_", so splitting composite ids on "_" is safe.
 service cloud.firestore {
@@ -272,23 +274,84 @@ service cloud.firestore {
     }
 
     // ---------- stories ----------
+    // Who watched a story is private to its owner, so views are not kept on
+    // the story (every verified user can read stories) but in
+    //   stories/{storyId}/views/{viewerUid} = {viewerId, viewedAt, expiresAt}
+    // Keep in sync with lib/services/story_service.dart.
+    function storyOwner(storyId) {
+      return get(docPath('stories', storyId)).data.userId;
+    }
+
     match /stories/{storyId} {
       allow read: if verified();
 
+      // Old app versions still send an empty viewedBy; nothing may be in it.
       allow create: if verified()
         && request.resource.data.userId == me()
-        && request.resource.data.viewedBy.size() == 0
+        && (!('viewedBy' in request.resource.data)
+            || request.resource.data.viewedBy.size() == 0)
+        && request.resource.data.get('isViewed', false) == false
         && request.resource.data.expiresAt <= request.time + duration.value(25, 'h');
 
-      // Owner may edit; anyone else may only add themselves to viewedBy.
       allow update: if verified()
-        && (resource.data.userId == me()
-            || (request.resource.data.diff(resource.data).affectedKeys()
-                  .hasOnly(['viewedBy', 'isViewed'])
-                && request.resource.data.viewedBy.toSet()
-                     .difference(resource.data.viewedBy.toSet()).hasOnly([me()])));
+        && resource.data.userId == me()
+        && request.resource.data.userId == me()
+        && !request.resource.data.diff(resource.data).affectedKeys()
+             .hasAny(['viewedBy', 'isViewed', 'expiresAt']);
 
       allow delete: if verified() && resource.data.userId == me();
+
+      match /views/{viewerId} {
+        // The owner sees who watched; a viewer can see their own record.
+        allow get: if verified()
+          && (viewerId == me() || storyOwner(storyId) == me());
+        allow list: if verified() && storyOwner(storyId) == me();
+
+        // You can only record your own view, of someone else's story.
+        allow create, update: if verified()
+          && viewerId == me()
+          && storyOwner(storyId) != me()
+          && request.resource.data.keys().hasOnly(['viewerId', 'viewedAt', 'expiresAt'])
+          && request.resource.data.viewerId == me()
+          && request.resource.data.viewedAt == request.time
+          && request.resource.data.expiresAt is timestamp
+          && request.resource.data.expiresAt > request.time
+          && request.resource.data.expiresAt <= request.time + duration.value(48, 'h');
+
+        // The owner removes them before deleting the story; a viewer may
+        // remove their own (when deleting their account).
+        allow delete: if verified()
+          && (viewerId == me() || storyOwner(storyId) == me());
+      }
+    }
+
+    // A viewer listing the stories they've watched (collection-group query
+    // on "views" filtered by viewerId == their uid).
+    match /{path=**}/views/{viewId} {
+      allow list: if verified() && resource.data.viewerId == me();
+    }
+
+    // ---------- account deletion ----------
+    // Written by the app just before it deletes an account. The server
+    // (functions/account_cleanup.js) then deletes the photos on Cloudinary
+    // and what other people hold about the account. The photo URLs must be
+    // exactly the ones on the profile, so nobody can list someone else's
+    // photos for deletion. Clients can't read or remove these.
+    function profileField(userId, field, fallback) {
+      return exists(docPath('users', userId))
+        ? get(docPath('users', userId)).data.get(field, fallback)
+        : fallback;
+    }
+
+    match /account_deletions/{userId} {
+      allow create, update: if signedIn()
+        && me() == userId
+        && request.resource.data.keys().hasOnly(['uid', 'photoUrls', 'photoUrl', 'requestedAt'])
+        && request.resource.data.uid == userId
+        && request.resource.data.requestedAt == request.time
+        && request.resource.data.photoUrls == profileField(userId, 'photoUrls', [])
+        && request.resource.data.photoUrl == profileField(userId, 'photoUrl', '');
+      allow read, delete: if false;
     }
 
     // Everything else (email_otps, swipes, user_analytics, interactions, ...) is

@@ -1,10 +1,12 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:image_picker/image_picker.dart';
 import '../models/story.dart';
 import '../models/user.dart' as custom_models;
 import 'cloudinary_service.dart';
+import '../utils/api_logger.dart';
 import '../utils/firestore_logger.dart';
 
 class StoryService {
@@ -58,9 +60,7 @@ class StoryService {
         storyText: caption,
         timestamp: DateTime.now(),
         location: location,
-        isViewed: false,
         expiresAt: DateTime.now().add(const Duration(hours: 24)),
-        viewedBy: [],
       );
 
       // Save to Firestore
@@ -83,7 +83,7 @@ class StoryService {
       final timestamp = DateTime.now().millisecondsSinceEpoch;
       final url = await CloudinaryService().uploadImageFromXFile(
         imageFile,
-        folder: 'stories/$userId',
+        folder: CloudinaryService.storyFolder(userId),
         publicId: '${timestamp}_$storyId',
       );
       if (url == null) throw Exception('Upload failed');
@@ -149,18 +149,78 @@ class StoryService {
     });
   }
 
-  /// Mark story as viewed by current user
-  static Future<void> markStoryAsViewed(String storyId) async {
-    try {
-      final currentUserId = _auth.currentUser?.uid;
-      if (currentUserId == null) return;
+  // ---------------------------------------------------------------- views
+  //
+  // Who watched a story is private to its owner, so it isn't kept on the
+  // story (everyone can read stories). Each view is its own document:
+  //
+  //   stories/{storyId}/views/{viewerUid} = {viewerId, viewedAt, expiresAt}
+  //
+  // The owner can count and list them; a viewer can only write and query
+  // their own (see firestore.rules). expiresAt is when the record stops
+  // mattering (the story is gone by then); a Firestore TTL policy on the
+  // `views` collection group can delete them automatically.
 
-      await _storiesCollection.doc(storyId).loggedUpdate({
-        'viewedBy': FieldValue.arrayUnion([currentUserId]),
-        'isViewed': true,
+  static CollectionReference<Map<String, dynamic>> _views(String storyId) =>
+      _firestore.collection('stories').doc(storyId).collection('views');
+
+  /// How long a view record is kept. Stories last 24 hours.
+  static const viewLifetime = Duration(hours: 25);
+
+  /// Records that the signed-in person watched [storyId].
+  static Future<void> markStoryAsViewed(String storyId) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return;
+    try {
+      await _views(storyId).doc(uid).loggedSet({
+        'viewerId': uid,
+        'viewedAt': FieldValue.serverTimestamp(),
+        'expiresAt': Timestamp.fromDate(DateTime.now().add(viewLifetime)),
       });
     } catch (e) {
       print('Error marking story as viewed: $e');
+    }
+  }
+
+  /// Ids of the stories the signed-in person has watched, kept up to date.
+  /// Needs the `views` collection-group index in firestore.indexes.json.
+  static Stream<Set<String>> viewedStoryIds() {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) return Stream.value(const {});
+    return _firestore
+        .collectionGroup('views')
+        .where('viewerId', isEqualTo: uid)
+        .where('expiresAt', isGreaterThan: Timestamp.now())
+        .loggedSnapshots()
+        .map((snapshot) => {
+              for (final doc in snapshot.docs)
+                if (doc.reference.parent.parent != null)
+                  doc.reference.parent.parent!.id,
+            });
+  }
+
+  /// How many people watched [storyId]. Only the story's owner may ask.
+  static Future<int> viewCount(String storyId) async {
+    final snapshot = await ApiLogger.track(
+      'Firestore',
+      'count stories/$storyId/views',
+      () => _views(storyId).count().get(),
+    );
+    return snapshot.count ?? 0;
+  }
+
+  /// Best effort: views left behind are never read again (and expire).
+  static Future<void> _deleteViews(String storyId) async {
+    try {
+      final views = await _views(storyId).loggedGet();
+      if (views.docs.isEmpty) return;
+      final batch = _firestore.batch();
+      for (final doc in views.docs) {
+        batch.delete(doc.reference);
+      }
+      await batch.loggedCommit('deleteStoryViews');
+    } catch (e) {
+      debugPrint('Story views not deleted: $e');
     }
   }
 
@@ -175,7 +235,9 @@ class StoryService {
       // Get story data before deletion
       final storyDoc = await _storiesCollection.doc(storyId).loggedGet();
       if (storyDoc.exists) {
-        // Delete from Firestore
+        // Views first: once the story is gone, the rules can no longer
+        // tell that they belong to this person.
+        await _deleteViews(storyId);
         await _storiesCollection.doc(storyId).loggedDelete();
         print('Story deleted successfully: $storyId');
         return true;
@@ -203,7 +265,7 @@ class StoryService {
 
       for (final doc in userStoriesQuery.docs) {
         final story = Story.fromFirestore(doc);
-        totalViews += story.viewedBy.length;
+        totalViews += await viewCount(story.id);
         if (story.isActive) activeStories++;
       }
 

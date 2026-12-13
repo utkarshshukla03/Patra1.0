@@ -10,6 +10,7 @@ import '../services/chat_service.dart';
 import '../services/requests_service.dart';
 import 'match_notification_handler.dart';
 import 'patra_nav_bar.dart';
+import 'push_notification_handler.dart';
 
 class MainNavigationWrapper extends StatefulWidget {
   const MainNavigationWrapper({super.key});
@@ -21,6 +22,7 @@ class MainNavigationWrapper extends StatefulWidget {
 class _MainNavigationWrapperState extends State<MainNavigationWrapper> {
   static const int _homeTab = 0;
   static const int _discoverTab = 1;
+  static const int _messagesTab = 2;
 
   int _currentIndex = _homeTab;
 
@@ -73,8 +75,7 @@ class _MainNavigationWrapperState extends State<MainNavigationWrapper> {
     final parts = [
       if (_unreadMessages > 0)
         '$_unreadMessages unread ${_unreadMessages == 1 ? 'message' : 'messages'}',
-      if (_newLikes > 0)
-        '$_newLikes new ${_newLikes == 1 ? 'like' : 'likes'}',
+      if (_newLikes > 0) '$_newLikes new ${_newLikes == 1 ? 'like' : 'likes'}',
     ];
     return parts.isEmpty ? null : parts.join(', ');
   }
@@ -108,18 +109,21 @@ class _MainNavigationWrapperState extends State<MainNavigationWrapper> {
       ),
     ];
 
-    return MatchNotificationHandler(
-      child: Scaffold(
-        // Pages extend behind the floating bar and leave room for it with
-        // PatraNavBar.clearance.
-        extendBody: true,
-        // IndexedStack keeps each tab alive, so switching tabs doesn't
-        // reload the swipe deck or the chat list.
-        body: IndexedStack(index: _currentIndex, children: _pages),
-        bottomNavigationBar: PatraNavBar(
-          currentIndex: _currentIndex,
-          onTap: _onNavItemTapped,
-          items: items,
+    return PushNotificationHandler(
+      onOpenMessages: () => _onNavItemTapped(_messagesTab),
+      child: MatchNotificationHandler(
+        child: Scaffold(
+          // Pages extend behind the floating bar and leave room for it with
+          // PatraNavBar.clearance.
+          extendBody: true,
+          // IndexedStack keeps each tab alive, so switching tabs doesn't
+          // reload the swipe deck or the chat list.
+          body: IndexedStack(index: _currentIndex, children: _pages),
+          bottomNavigationBar: PatraNavBar(
+            currentIndex: _currentIndex,
+            onTap: _onNavItemTapped,
+            items: items,
+          ),
         ),
       ),
     );

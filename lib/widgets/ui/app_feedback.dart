@@ -26,7 +26,9 @@ abstract final class AppSnackbar {
       AppSnackTone.success => (patra.success, Icons.check_circle_rounded),
       AppSnackTone.error => (colors.error, Icons.error_rounded),
     };
-    final fg = tone == AppSnackTone.info ? null : Colors.white;
+    // Success and error colours are light in dark mode: pick a readable
+    // text colour for the background.
+    final fg = bg == null ? null : onColor(bg);
 
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
@@ -110,11 +112,15 @@ class AppSheetOption<T> {
   /// Red, for actions that remove or can't be undone (block, delete).
   final bool destructive;
 
+  /// The current choice, for sheets that pick a setting: shows a check.
+  final bool selected;
+
   const AppSheetOption({
     required this.value,
     required this.icon,
     required this.label,
     this.destructive = false,
+    this.selected = false,
   });
 }
 
@@ -174,6 +180,10 @@ class AppActionSheet<T> extends StatelessWidget {
                     const EdgeInsets.symmetric(horizontal: AppSpacing.screen),
                 leading: Icon(option.icon, color: color),
                 title: Text(option.label, style: TextStyle(color: color)),
+                selected: option.selected,
+                trailing: option.selected
+                    ? Icon(Icons.check_rounded, color: colors.primary)
+                    : null,
                 onTap: () => Navigator.pop(context, option.value),
               );
             }),

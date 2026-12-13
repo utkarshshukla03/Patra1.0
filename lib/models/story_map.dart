@@ -10,10 +10,9 @@ class UserStory {
   final String? storyText;
   final DateTime timestamp;
   final LocationPoint location;
-  final bool isViewed;
 
-  /// Who has watched it (user ids). Only meaningful to the author.
-  final List<String> viewedBy;
+  /// Whether the person watching has already seen it.
+  final bool isViewed;
 
   UserStory({
     required this.id,
@@ -25,7 +24,6 @@ class UserStory {
     required this.timestamp,
     required this.location,
     this.isViewed = false,
-    this.viewedBy = const [],
   });
 
   // Check if story is recent (within 24 hours)

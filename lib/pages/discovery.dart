@@ -36,7 +36,9 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   bool _failed = false;
 
   StreamSubscription<List<Story>>? _storiesSub;
+  StreamSubscription<Set<String>>? _seenSub;
   List<Story> _stories = [];
+  Set<String> _seen = const {};
   String? _uid;
 
   @override
@@ -49,12 +51,19 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
       },
       onError: (_) {},
     );
+    _seenSub = StoryService.viewedStoryIds().listen(
+      (seen) {
+        if (mounted) setState(() => _seen = seen);
+      },
+      onError: (_) {},
+    );
     _load();
   }
 
   @override
   void dispose() {
     _storiesSub?.cancel();
+    _seenSub?.cancel();
     super.dispose();
   }
 
@@ -120,15 +129,20 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
     AppSnackbar.error(context, 'Couldn\'t like $name. Try again.');
   }
 
-  void _openStories(List<UserStory> group) {
+  /// Plays [group], then carries on through [row] (everyone after them in
+  /// the stories row), like other story apps.
+  void _openStories(List<UserStory> group, {List<List<UserStory>>? row}) {
     HapticFeedback.lightImpact();
+    final groups = row ?? [group];
+    final start = groups.indexOf(group);
     Navigator.of(context).push(MaterialPageRoute(
       fullscreenDialog: true,
       builder: (_) => StoryViewer(
-        stories: group,
+        groups: groups,
+        initialGroupIndex: start < 0 ? 0 : start,
         initialStoryIndex: DiscoverFeedService.firstUnseen(group),
         viewerId: _uid,
-        onAuthorRemoved: _load,
+        onAuthorRemoved: (_) => _load(),
       ),
     ));
   }
@@ -184,7 +198,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   Widget build(BuildContext context) {
     final groups = DiscoverFeedService.storiesByAuthor(
       _visibleStories,
-      viewerId: _uid,
+      seen: _seen,
     );
     List<UserStory>? mine;
     for (final g in groups) {
@@ -213,7 +227,7 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
                 mine: mine,
                 others: others,
                 onYourStory: () => _onYourStoryTap(mine),
-                onOpen: _openStories,
+                onOpen: (group) => _openStories(group, row: others),
               ),
             ),
             if (_loading)

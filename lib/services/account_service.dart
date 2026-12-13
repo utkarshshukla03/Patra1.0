@@ -1,6 +1,8 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 import '../utils/api_logger.dart';
+import 'push_notification_service.dart';
 import '../utils/firestore_logger.dart';
 
 /// Which field a failed password change should point at.
@@ -105,6 +107,26 @@ class AccountService {
       final userDoc = await _firestore.collection('users').doc(uid).loggedGet();
       final username = userDoc.data()?['username'];
 
+      // Ask the server to finish the job once the account is gone: delete
+      // the photos on Cloudinary and what other people hold about me
+      // (their likes of me, our chats, ...). See functions/account_cleanup.js.
+      // The rules only accept my current photo URLs, copied unchanged.
+      // Best effort: it mustn't stop the deletion.
+      final profile = userDoc.data() ?? const <String, dynamic>{};
+      try {
+        await _firestore.collection('account_deletions').doc(uid).loggedSet({
+          'uid': uid,
+          'photoUrls': profile.containsKey('photoUrls')
+              ? profile['photoUrls']
+              : const [],
+          'photoUrl':
+              profile.containsKey('photoUrl') ? profile['photoUrl'] : '',
+          'requestedAt': FieldValue.serverTimestamp(),
+        });
+      } catch (e) {
+        debugPrint('Cleanup request not saved: $e');
+      }
+
       final batch = _BatchWriter(_firestore);
 
       // Swipes I made.
@@ -135,12 +157,35 @@ class AccountService {
         }
       }
 
-      // My stories (they include my location).
+      // Stories I watched (the server removes these too, so a failure
+      // here doesn't stop the deletion).
+      try {
+        final watched = await _firestore
+            .collectionGroup('views')
+            .where('viewerId', isEqualTo: uid)
+            .loggedGet();
+        for (final doc in watched.docs) {
+          await batch.delete(doc.reference);
+        }
+      } catch (e) {
+        debugPrint('Story views not listed: $e');
+      }
+
+      // My stories (they include my location), and who watched them. The
+      // views go first: the rules check them against the story.
       final stories = await _firestore
           .collection('stories')
           .where('userId', isEqualTo: uid)
           .loggedGet();
       for (final doc in stories.docs) {
+        try {
+          final views = await doc.reference.collection('views').loggedGet();
+          for (final view in views.docs) {
+            await batch.delete(view.reference);
+          }
+        } catch (e) {
+          debugPrint('Views of ${doc.id} not listed: $e');
+        }
         await batch.delete(doc.reference);
       }
 
@@ -168,15 +213,18 @@ class AccountService {
           await batch.delete(reservation.reference);
         }
       }
-      await batch.delete(_firestore
-          .collection('users')
-          .doc(uid)
-          .collection('private')
-          .doc('details'));
+      for (final doc in ['details', 'notifications']) {
+        await batch.delete(_firestore
+            .collection('users')
+            .doc(uid)
+            .collection('private')
+            .doc(doc));
+      }
       await batch.delete(_firestore.collection('users').doc(uid));
       await batch.commit();
 
       await ApiLogger.track('Auth', 'deleteUser', user.delete);
+      await PushNotificationService.unregister();
       return null;
     } catch (e) {
       print('❌ Error deleting account: $e');

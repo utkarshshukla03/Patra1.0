@@ -18,6 +18,10 @@ What it does:
   6. users/{uid}: removes the old client-set boost fields (isBoostActive,
      boostStartTime, boostExpiryTime). Boosts now use `boostStartedAt`,
      which firestore.rules only accept as part of a valid boost.
+  7. stories: moves each story's `viewedBy` list (readable by everyone) into
+     owner-only stories/{id}/views/{viewerUid} documents, then removes
+     `viewedBy` and `isViewed` from the story. Run it after deploying the
+     new firestore.rules and indexes.
 
 It is a dry run by default and only prints what it would change.
 
@@ -33,10 +37,13 @@ Usage:
 
   # Only step 6 (old boost fields):
   python3 scripts/migrate_privacy.py --only legacy-boosts
+
+  # Only step 7 (story views):
+  python3 scripts/migrate_privacy.py --only story-views
 """
 
 import argparse
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
 import firebase_admin
 from firebase_admin import firestore
@@ -210,12 +217,41 @@ def migrate_legacy_boosts(db, w):
             w.update(doc.reference, {f: firestore.DELETE_FIELD for f in present})
 
 
+# Keep in sync with StoryService.viewLifetime.
+VIEW_LIFETIME = timedelta(hours=25)
+
+
+def migrate_story_views(db, w):
+    now = datetime.now(timezone.utc)
+    for doc in db.collection("stories").stream():
+        data = doc.to_dict() or {}
+        if "viewedBy" not in data and "isViewed" not in data:
+            continue
+        owner = data.get("userId")
+        expires = data.get("expiresAt")
+        # Expired stories are never shown again; just drop their lists.
+        if isinstance(expires, datetime) and expires > now:
+            for viewer in set(data.get("viewedBy") or []):
+                if not isinstance(viewer, str) or not viewer or viewer == owner:
+                    continue
+                w.set(doc.reference.collection("views").document(viewer), {
+                    "viewerId": viewer,
+                    "viewedAt": firestore.SERVER_TIMESTAMP,
+                    "expiresAt": now + VIEW_LIFETIME,
+                })
+        w.update(doc.reference, {
+            "viewedBy": firestore.DELETE_FIELD,
+            "isViewed": firestore.DELETE_FIELD,
+        })
+
+
 STEPS = {
     "users": migrate_users,
     "snapshots": migrate_snapshots,
     "stories": migrate_stories,
     "profile-completion": migrate_profile_completion,
     "legacy-boosts": migrate_legacy_boosts,
+    "story-views": migrate_story_views,
 }
 
 

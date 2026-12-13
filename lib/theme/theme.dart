@@ -11,6 +11,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'app_colors.dart';
 import 'patra_colors.dart';
 
 export 'app_colors.dart';
@@ -30,3 +31,11 @@ extension ThemeContext on BuildContext {
   PatraColors get patra =>
       Theme.of(this).extension<PatraColors>() ?? PatraColors.light;
 }
+
+/// White or near-black, whichever reads better on [background]. Use for
+/// text on status colours that are dark in light mode but light in dark
+/// mode (success, error, verified, super like).
+Color onColor(Color background) =>
+    ThemeData.estimateBrightnessForColor(background) == Brightness.dark
+        ? Colors.white
+        : AppColors.ink;

@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 
 import '../models/user.dart' as user_model;
+import '../services/qr_share_service.dart' show ConnectionKind;
 import '../theme/theme.dart';
 import '../utils/firestore_logger.dart';
 import '../utils/text_utils.dart';
 import '../widgets/ui/ui.dart';
+import 'chat_thread_page.dart';
 
 /// Full profile in a bottom sheet: photos, details, and optional
 /// Pass / Super like / Like actions, plus a ⋯ menu with Report and Block.
@@ -32,6 +34,12 @@ class ProfileModal extends StatefulWidget {
   /// already closed). Use it to drop them from the screen underneath.
   final VoidCallback? onRemoved;
 
+  /// Where the viewer already stands with this person. For
+  /// [ConnectionKind.liked], [ConnectionKind.matched] and
+  /// [ConnectionKind.unmatched] the bottom bar says so instead of offering
+  /// Like; a match (with [matchId]) offers "Send a message".
+  final ConnectionKind? connection;
+
   /// The user previewing their own profile: hides the ⋯ menu and
   /// shows a note that this is how others see them.
   final bool isPreview;
@@ -45,6 +53,7 @@ class ProfileModal extends StatefulWidget {
     this.likeLabel = 'Like',
     this.matchId,
     this.onRemoved,
+    this.connection,
     this.isPreview = false,
   });
 
@@ -57,6 +66,7 @@ class ProfileModal extends StatefulWidget {
     String likeLabel = 'Like',
     String? matchId,
     VoidCallback? onRemoved,
+    ConnectionKind? connection,
     bool isPreview = false,
   }) {
     return showModalBottomSheet<void>(
@@ -72,6 +82,7 @@ class ProfileModal extends StatefulWidget {
         likeLabel: likeLabel,
         matchId: matchId,
         onRemoved: onRemoved,
+        connection: connection,
         isPreview: isPreview,
       ),
     );
@@ -88,6 +99,7 @@ class ProfileModal extends StatefulWidget {
     String likeLabel = 'Like',
     String? matchId,
     VoidCallback? onRemoved,
+    ConnectionKind? connection,
   }) async {
     try {
       final doc = await FirebaseFirestore.instance
@@ -108,6 +120,7 @@ class ProfileModal extends StatefulWidget {
         likeLabel: likeLabel,
         matchId: matchId,
         onRemoved: onRemoved,
+        connection: connection,
       );
     } catch (e) {
       debugPrint('Could not load profile $userId: $e');
@@ -144,6 +157,14 @@ class _ProfileModalState extends State<ProfileModal> {
       widget.onPass != null ||
       widget.onSuperLike != null ||
       widget.onLike != null;
+
+  bool get _hasStatus => switch (widget.connection) {
+        ConnectionKind.liked ||
+        ConnectionKind.matched ||
+        ConnectionKind.unmatched =>
+          true,
+        _ => false,
+      };
 
   @override
   void dispose() {
@@ -204,7 +225,7 @@ class _ProfileModalState extends State<ProfileModal> {
               ),
             ),
           ),
-          if (_hasActions) _buildActions(),
+          if (_hasActions) _buildActions() else if (_hasStatus) _buildStatus(),
         ],
       ),
     );
@@ -406,6 +427,102 @@ class _ProfileModalState extends State<ProfileModal> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  void _openChat() {
+    final matchId = widget.matchId;
+    if (matchId == null) return;
+    final navigator = Navigator.of(context);
+    navigator.pop();
+    navigator.push(MaterialPageRoute(
+      builder: (_) => ChatThreadPage(
+        matchId: matchId,
+        otherUserId: _user.uid,
+        otherUserName: _name,
+        otherUserPhoto: _photos.firstOrNull ?? '',
+      ),
+    ));
+  }
+
+  /// Bottom bar when there's nothing to do but say where things stand:
+  /// already liked, matched (with "Send a message"), or unmatched.
+  Widget _buildStatus() {
+    final patra = context.patra;
+    final colors = context.colors;
+    final (IconData icon, Color iconColor, String title, String message) =
+        switch (widget.connection!) {
+      ConnectionKind.matched => (
+          Icons.favorite_rounded,
+          patra.like,
+          'You\'re matched with $_name',
+          'Say hi and make a plan to meet up again.',
+        ),
+      ConnectionKind.unmatched => (
+          Icons.heart_broken_outlined,
+          patra.textSecondary,
+          'You\'re no longer matched',
+          'One of you ended the match, so you can\'t like or message '
+              '$_name again.',
+        ),
+      _ => (
+          Icons.favorite_rounded,
+          patra.like,
+          'You liked $_name',
+          'If they like you back, it\'s a match.',
+        ),
+    };
+    final canMessage =
+        widget.connection == ConnectionKind.matched && widget.matchId != null;
+
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(top: BorderSide(color: colors.outlineVariant)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.screen, AppSpacing.md,
+              AppSpacing.screen, AppSpacing.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              MergeSemantics(
+                child: Row(
+                  children: [
+                    Icon(icon, color: iconColor),
+                    const SizedBox(width: AppSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(title, style: context.text.titleSmall),
+                          Text(
+                            message,
+                            style: context.text.bodySmall
+                                ?.copyWith(color: patra.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (canMessage) ...[
+                const SizedBox(height: AppSpacing.md),
+                AppButton(
+                  label: 'Send a message',
+                  icon: Icons.chat_bubble_rounded,
+                  expand: true,
+                  onPressed: _openChat,
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -18,6 +18,9 @@ import '../widgets/user_avatar.dart';
 import 'profile_modal.dart';
 
 class ChatThreadPage extends StatefulWidget {
+  /// The chat on screen, if any, so a push about it isn't shown on top.
+  static String? openMatchId;
+
   final String matchId;
   final String otherUserId;
   final String otherUserName;
@@ -75,6 +78,7 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
   @override
   void initState() {
     super.initState();
+    ChatThreadPage.openMatchId = widget.matchId;
     _scrollController.addListener(_onScroll);
     _loadMessages();
     _listenToTypingIndicator();
@@ -84,6 +88,9 @@ class _ChatThreadPageState extends State<ChatThreadPage> {
 
   @override
   void dispose() {
+    if (ChatThreadPage.openMatchId == widget.matchId) {
+      ChatThreadPage.openMatchId = null;
+    }
     _stopTyping();
     _messagesSubscription?.cancel();
     _typingSubscription?.cancel();

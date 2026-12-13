@@ -1,12 +1,14 @@
 {
   "name": "patra-functions",
-  "description": "Cloud Functions for Patra (college email OTP verification)",
+  "description": "Cloud Functions for Patra: deleted-account cleanup and push notifications",
   "private": true,
   "main": "index.js",
   "engines": {
     "node": "22"
   },
   "scripts": {
+    "test": "node --test test/*.test.js",
+    "cleanup": "node scripts/cleanup-deleted-accounts.js",
     "serve": "firebase emulators:start --only functions",
     "deploy": "firebase deploy --only functions",
     "logs": "firebase functions:log"
