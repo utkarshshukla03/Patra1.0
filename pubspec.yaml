@@ -52,6 +52,7 @@ dependencies:
   # pretty_qr_code: ^3.5.0     # Removed - not needed for web
   qr_flutter: ^4.1.0           # Web-compatible QR code package
   cloud_functions: ^6.5.0
+  mobile_scanner: ^7.5.1
 
 dev_dependencies:
   flutter_lints: ^5.0.0

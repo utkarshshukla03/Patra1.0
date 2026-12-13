@@ -2,12 +2,12 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 
-import '../resources/auth_method.dart';
 import '../services/account_service.dart';
 import '../services/like_service.dart';
 import '../theme/theme.dart';
 import '../widgets/ui/ui.dart';
 import 'blocked_users_page.dart';
+import 'change_password_page.dart';
 
 /// What [SettingsPage] returns when the user taps "Edit profile", so the
 /// profile page can switch into edit mode.
@@ -53,10 +53,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 SettingsTile(
                   icon: Icons.lock_outline_rounded,
                   title: 'Change password',
-                  subtitle: email == null
-                      ? 'We\'ll email you a reset link'
-                      : 'We\'ll email a reset link to $email',
-                  onTap: email == null ? null : () => _sendPasswordReset(email),
+                  subtitle: 'Enter your current password, then a new one',
+                  onTap: email == null ? null : _changePassword,
                 ),
               ],
             ),
@@ -128,22 +126,13 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Future<void> _sendPasswordReset(String email) async {
-    final confirmed = await showAppConfirmDialog(
+  Future<void> _changePassword() async {
+    final changed = await Navigator.push<bool>(
       context,
-      title: 'Reset your password?',
-      message: 'We\'ll email a link to $email. Open it to choose a new '
-          'password. You\'ll stay signed in here.',
-      confirmLabel: 'Send link',
+      MaterialPageRoute(builder: (_) => const ChangePasswordPage()),
     );
-    if (!confirmed || !mounted) return;
-
-    final result = await AuthMethods().resetPassword(email: email);
-    if (!mounted) return;
-    if (result == 'Success') {
-      AppSnackbar.success(context, 'Reset link sent. Check your email.');
-    } else {
-      AppSnackbar.error(context, result);
+    if (changed == true && mounted) {
+      AppSnackbar.success(context, 'Password updated.');
     }
   }
 

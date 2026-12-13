@@ -9,7 +9,7 @@ import '../utils/text_utils.dart';
 import '../widgets/ui/ui.dart';
 
 /// Full profile in a bottom sheet: photos, details, and optional
-/// Pass / Super like / Like actions, plus Report and Block.
+/// Pass / Super like / Like actions, plus a ⋯ menu with Report and Block.
 ///
 /// Open it with [ProfileModal.show] (when you have the user) or
 /// [ProfileModal.showForUserId] (when you only have their id).
@@ -32,7 +32,7 @@ class ProfileModal extends StatefulWidget {
   /// already closed). Use it to drop them from the screen underneath.
   final VoidCallback? onRemoved;
 
-  /// The user previewing their own profile: hides Report and Block and
+  /// The user previewing their own profile: hides the ⋯ menu and
   /// shows a note that this is how others see them.
   final bool isPreview;
 
@@ -169,16 +169,15 @@ class _ProfileModalState extends State<ProfileModal> {
     action();
   }
 
-  Future<void> _report() async {
-    final blocked = await SafetyActions.report(context,
-        userId: _user.uid, userName: _name, matchId: widget.matchId);
-    if (blocked) _closeAfterBlock();
-  }
-
-  Future<void> _block() async {
-    final blocked = await SafetyActions.block(context,
-        userId: _user.uid, userName: _name, matchId: widget.matchId);
-    if (blocked) _closeAfterBlock();
+  /// ⋯ menu: Report, Block (and Unmatch for a match), Cancel.
+  Future<void> _openSafetyMenu() async {
+    final removed = await showSafetyMenu(
+      context,
+      userId: _user.uid,
+      userName: _name,
+      matchId: widget.matchId,
+    );
+    if (removed) _closeAfterBlock();
   }
 
   void _closeAfterBlock() {
@@ -261,7 +260,8 @@ class _ProfileModalState extends State<ProfileModal> {
                     Positioned(
                       top: AppSpacing.sm,
                       left: AppSpacing.md,
-                      right: 64,
+                      // Leave room for the ⋯ and close buttons.
+                      right: widget.isPreview ? 64 : 116,
                       child: ExcludeSemantics(
                         child: Row(
                           children: [
@@ -291,10 +291,23 @@ class _ProfileModalState extends State<ProfileModal> {
                   Positioned(
                     top: AppSpacing.xs,
                     right: AppSpacing.xs,
-                    child: AppCircleButton(
-                      icon: Icons.keyboard_arrow_down_rounded,
-                      tooltip: 'Close profile',
-                      onPressed: () => Navigator.of(context).pop(),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!widget.isPreview) ...[
+                          AppCircleButton(
+                            icon: Icons.more_horiz_rounded,
+                            tooltip: 'More options for $_name',
+                            onPressed: _openSafetyMenu,
+                          ),
+                          const SizedBox(width: AppSpacing.xs),
+                        ],
+                        AppCircleButton(
+                          icon: Icons.keyboard_arrow_down_rounded,
+                          tooltip: 'Close profile',
+                          onPressed: () => Navigator.of(context).pop(),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -379,10 +392,10 @@ class _ProfileModalState extends State<ProfileModal> {
                 ],
               ),
             ),
-          const SizedBox(height: AppSpacing.xl),
-          const Divider(),
-          const SizedBox(height: AppSpacing.sm),
-          if (widget.isPreview)
+          if (widget.isPreview) ...[
+            const SizedBox(height: AppSpacing.xl),
+            const Divider(),
+            const SizedBox(height: AppSpacing.sm),
             Center(
               child: Text(
                 'This is how other people see your profile.',
@@ -390,28 +403,8 @@ class _ProfileModalState extends State<ProfileModal> {
                 style: context.text.bodySmall
                     ?.copyWith(color: context.patra.textSecondary),
               ),
-            )
-          else
-            Center(
-              child: Wrap(
-                alignment: WrapAlignment.center,
-                spacing: AppSpacing.sm,
-                children: [
-                  AppButton.text(
-                    label: 'Report $_name',
-                    icon: Icons.flag_outlined,
-                    size: AppButtonSize.small,
-                    onPressed: _report,
-                  ),
-                  AppButton.text(
-                    label: 'Block',
-                    icon: Icons.block_rounded,
-                    size: AppButtonSize.small,
-                    onPressed: _block,
-                  ),
-                ],
-              ),
             ),
+          ],
         ],
       ),
     );

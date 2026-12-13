@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../services/qr_share_service.dart';
+import '../profile_modal.dart';
+import '../qr_scanner_page.dart';
 import '../../theme/theme.dart';
 import '../../widgets/ui/ui.dart';
 import '../../widgets/user_avatar.dart';
@@ -13,38 +15,45 @@ import '../../widgets/user_avatar.dart';
 /// Opens a scanner and returns what it read, or null if the user backed out.
 typedef QrScan = Future<String?> Function(BuildContext context);
 
-/// Sends a like to the person whose Patra code was scanned, and tells the
-/// user how it went. Returns true if the like was sent.
-///
-/// Call this from a scanner once one is added (no scanner package works on
-/// web yet). [currentUserId] and [sendLike] default to Firebase Auth and
-/// [QRShareService].
-Future<bool> sendLikeFromQrCode(
+/// Shows the scanned person's profile. [onLike] sends them a like.
+typedef ScannedProfileOpener = Future<void> Function(
+    BuildContext context, String userId, VoidCallback onLike);
+
+/// The user id in a scanned Patra code (`patra_user:<uid>`), or null after
+/// telling the user why it can't be used.
+String? scannedUserId(
   BuildContext context,
   String data, {
-  String? currentUserId,
-  Future<bool> Function(String userId)? sendLike,
-}) async {
-  if (!data.startsWith(QRShareService.qrPrefix)) {
-    AppSnackbar.error(context, 'That isn\'t a Patra code.');
-    return false;
-  }
-  final targetId = data.substring(QRShareService.qrPrefix.length).trim();
-  final me = currentUserId ?? FirebaseAuth.instance.currentUser?.uid;
-  if (me == null) {
-    AppSnackbar.error(context, 'Log in to send a like.');
-    return false;
-  }
+  required String? currentUserId,
+}) {
+  final code = data.trim();
+  final targetId = code.startsWith(QRShareService.qrPrefix)
+      ? code.substring(QRShareService.qrPrefix.length).trim()
+      : '';
   if (targetId.isEmpty) {
     AppSnackbar.error(context, 'That isn\'t a Patra code.');
-    return false;
+    return null;
   }
-  if (targetId == me) {
+  if (currentUserId == null) {
+    AppSnackbar.error(context, 'Log in to see their profile.');
+    return null;
+  }
+  if (targetId == currentUserId) {
     AppSnackbar.show(context, 'That\'s your own code.');
-    return false;
+    return null;
   }
+  return targetId;
+}
 
-  final ok = await (sendLike ?? QRShareService.sendLikeRequest)(targetId);
+/// Sends a like to someone found by scanning their code, and says how it
+/// went. Returns true if the like was sent. [sendLike] defaults to
+/// [QRShareService.sendLikeRequest].
+Future<bool> likeScannedUser(
+  BuildContext context,
+  String userId, {
+  Future<bool> Function(String userId)? sendLike,
+}) async {
+  final ok = await (sendLike ?? QRShareService.sendLikeRequest)(userId);
   if (!context.mounted) return ok;
   if (ok) {
     HapticFeedback.lightImpact();
@@ -62,22 +71,25 @@ Future<bool> sendLikeFromQrCode(
   return ok;
 }
 
-/// Shows the signed-in user's Patra code for someone nearby to scan.
+/// Shows the signed-in user's Patra code for someone nearby to scan, and a
+/// scanner to read someone else's: a scan opens their profile, where the
+/// user can like them.
 ///
 /// [loadProfile] defaults to the signed-in user's public profile
-/// (`uid`, `name`, `photo`, `age`). Pass [onScan] to offer scanning other
-/// people's codes; without it the page says scanning isn't available yet.
+/// (`uid`, `name`, `photo`, `age`). [onScan], [openProfile] and [sendLike]
+/// default to the camera scanner, [ProfileModal] and [QRShareService];
+/// tests pass their own.
 class ShareProfile extends StatefulWidget {
   final Future<Map<String, dynamic>?> Function()? loadProfile;
   final QrScan? onScan;
-
-  /// Sends a like after a scan. Defaults to [QRShareService].
+  final ScannedProfileOpener? openProfile;
   final Future<bool> Function(String userId)? sendLike;
 
   const ShareProfile({
     super.key,
     this.loadProfile,
     this.onScan,
+    this.openProfile,
     this.sendLike,
   });
 
@@ -117,14 +129,23 @@ class _ShareProfileState extends State<ShareProfile> {
   }
 
   Future<void> _scan() async {
-    final data = await widget.onScan!(context);
+    final data = await (widget.onScan ?? QrScannerPage.open)(context);
     if (data == null || !mounted) return;
-    await sendLikeFromQrCode(
+    final userId = scannedUserId(
       context,
       data,
       currentUserId: _profile?['uid'] as String?,
-      sendLike: widget.sendLike,
     );
+    if (userId == null) return;
+
+    void like() {
+      if (mounted) likeScannedUser(context, userId, sendLike: widget.sendLike);
+    }
+
+    final open = widget.openProfile ??
+        (BuildContext c, String id, VoidCallback onLike) =>
+            ProfileModal.showForUserId(c, id, onLike: onLike);
+    await open(context, userId, like);
   }
 
   @override
@@ -133,7 +154,7 @@ class _ShareProfileState extends State<ShareProfile> {
       appBar: AppBar(
         title: const Text('Share profile'),
         actions: [
-          if (widget.onScan != null)
+          if (_profile != null)
             IconButton(
               icon: const Icon(Icons.qr_code_scanner_rounded),
               tooltip: 'Scan a code',
@@ -192,8 +213,8 @@ class _ShareProfileState extends State<ShareProfile> {
                 ),
                 const SizedBox(height: AppSpacing.sm),
                 Text(
-                  'Met someone you\'d like to see again? When they scan this '
-                  'code with Patra, they send you a like.',
+                  'Met someone you\'d like to see again? They can scan this code '
+                  'with Patra to see your profile.',
                   textAlign: TextAlign.center,
                   style: context.text.bodyLarge
                       ?.copyWith(color: patra.textSecondary),
@@ -208,15 +229,12 @@ class _ShareProfileState extends State<ShareProfile> {
                 const SizedBox(height: AppSpacing.xl),
                 const _HowItWorks(),
                 const SizedBox(height: AppSpacing.lg),
-                if (widget.onScan != null)
-                  AppButton.secondary(
-                    label: 'Scan someone\'s code',
-                    icon: Icons.qr_code_scanner_rounded,
-                    expand: true,
-                    onPressed: _scan,
-                  )
-                else
-                  const _ScanComingNote(),
+                AppButton.secondary(
+                  label: 'Scan someone\'s code',
+                  icon: Icons.qr_code_scanner_rounded,
+                  expand: true,
+                  onPressed: _scan,
+                ),
               ],
             ),
           ),
@@ -340,11 +358,11 @@ class _HowItWorks extends StatelessWidget {
   const _HowItWorks();
 
   static const _steps = [
-    (Icons.qr_code_2_rounded, 'Show this code to someone you\'ve met.'),
-    (Icons.favorite_rounded, 'When they scan it with Patra, you get a like.'),
+    (Icons.qr_code_scanner_rounded, 'They scan your code with Patra.'),
+    (Icons.person_rounded, 'Your profile opens on their phone.'),
     (
-      Icons.chat_bubble_rounded,
-      'It shows up in Requests. Like them back to match and start chatting.'
+      Icons.favorite_rounded,
+      'If they like you, it shows up in Requests. Like them back to match.'
     ),
   ];
 
@@ -398,32 +416,6 @@ class _HowItWorks extends StatelessWidget {
               ),
             ),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-class _ScanComingNote extends StatelessWidget {
-  const _ScanComingNote();
-
-  @override
-  Widget build(BuildContext context) {
-    final patra = context.patra;
-    return MergeSemantics(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.info_outline_rounded,
-              size: 20, color: patra.textSecondary),
-          const SizedBox(width: AppSpacing.sm),
-          Expanded(
-            child: Text(
-              'Scanning codes inside Patra is coming in a later update.',
-              style:
-                  context.text.bodySmall?.copyWith(color: patra.textSecondary),
-            ),
-          ),
         ],
       ),
     );

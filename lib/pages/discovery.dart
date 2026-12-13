@@ -11,6 +11,7 @@ import '../services/like_service.dart';
 import '../services/story_service.dart';
 import '../theme/theme.dart';
 import '../utils/text_utils.dart';
+import '../widgets/boost_card.dart';
 import '../widgets/campus_story_map.dart';
 import '../widgets/patra_nav_bar.dart';
 import '../widgets/story_viewer.dart';
@@ -251,60 +252,11 @@ class _DiscoveryPageState extends State<DiscoveryPage> {
   // ---------- boosted ----------
 
   Widget _boostedSection() {
-    final boosted = _feed?.boosted ?? const [];
-    final patra = context.patra;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        AppSectionHeader(
-          title: 'Boosted',
-          subtitle: 'Featured on campus right now',
-          leading: Icon(Icons.bolt_rounded, color: patra.boost),
-        ),
-        if (boosted.isEmpty)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screen),
-            child: Container(
-              padding: const EdgeInsets.all(AppSpacing.lg),
-              decoration: BoxDecoration(
-                color: patra.boost.withValues(alpha: 0.12),
-                borderRadius: AppRadius.lgAll,
-              ),
-              child: Row(
-                children: [
-                  Icon(Icons.bolt_rounded, color: patra.boostText, size: 28),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Text(
-                      'No one is boosted right now. Boost your own profile '
-                      'from the Profile tab to be featured here.',
-                      style: context.text.bodyMedium,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          )
-        else
-          SizedBox(
-            height: 340,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              padding:
-                  const EdgeInsets.symmetric(horizontal: AppSpacing.screen),
-              itemCount: boosted.length,
-              separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.md),
-              itemBuilder: (context, i) => DiscoverProfileCard(
-                profile: boosted[i],
-                width: 240,
-                large: true,
-                onTap: () => _openProfile(boosted[i]),
-                onLike: () => _like(boosted[i]),
-                onSuperLike: () => _like(boosted[i], superLike: true),
-              ),
-            ),
-          ),
-      ],
+    return BoostedSection(
+      profiles: _feed?.boosted ?? const [],
+      onOpen: _openProfile,
+      onLike: _like,
+      onSuperLike: (p) => _like(p, superLike: true),
     );
   }
 
@@ -614,6 +566,80 @@ class StoryBubble extends StatelessWidget {
 
 /// Photo card for a profile: name, age, bio and interests (large only),
 /// and a like action.
+/// "Boosted" on Discover: profiles featured right now, or, when there are
+/// none, the user's own Boost card.
+///
+/// The card shows the right state (Boost now, the countdown while boosted,
+/// or when the next free boost is ready), so it never asks someone who is
+/// already boosted to boost. [emptyChild] replaces it, for tests.
+class BoostedSection extends StatelessWidget {
+  final List<DiscoverProfile> profiles;
+  final ValueChanged<DiscoverProfile> onOpen;
+  final ValueChanged<DiscoverProfile> onLike;
+  final ValueChanged<DiscoverProfile> onSuperLike;
+  final Widget emptyChild;
+
+  const BoostedSection({
+    super.key,
+    required this.profiles,
+    required this.onOpen,
+    required this.onLike,
+    required this.onSuperLike,
+    this.emptyChild = const BoostCard(),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final patra = context.patra;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        AppSectionHeader(
+          title: 'Boosted',
+          subtitle: profiles.isEmpty
+              ? 'No one\'s featured right now'
+              : 'Featured on campus right now',
+          leading: ExcludeSemantics(
+            child: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: patra.boost,
+                shape: BoxShape.circle,
+              ),
+              child: Icon(Icons.bolt_rounded, color: patra.onBoost, size: 22),
+            ),
+          ),
+        ),
+        if (profiles.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.screen),
+            child: emptyChild,
+          )
+        else
+          SizedBox(
+            height: 340,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppSpacing.screen),
+              itemCount: profiles.length,
+              separatorBuilder: (_, __) => const SizedBox(width: AppSpacing.md),
+              itemBuilder: (context, i) => DiscoverProfileCard(
+                profile: profiles[i],
+                width: 240,
+                large: true,
+                onTap: () => onOpen(profiles[i]),
+                onLike: () => onLike(profiles[i]),
+                onSuperLike: () => onSuperLike(profiles[i]),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+}
+
 class DiscoverProfileCard extends StatelessWidget {
   final DiscoverProfile profile;
   final double? width;

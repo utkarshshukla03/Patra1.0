@@ -127,9 +127,80 @@ abstract final class SafetyActions {
   }
 }
 
-enum _SafetyAction { unmatch, block, report }
+/// The choices in the ⋯ menu for another person.
+enum SafetyAction { viewProfile, report, block, unmatch }
 
-/// The ⋯ button that opens Report / Block / Unmatch for a person.
+/// Opens the ⋯ menu as a bottom sheet and runs what the user picks:
+/// View profile (only with [onViewProfile]), Report, Block, Unmatch (for a
+/// match) and Cancel. Returns true when the person was removed (blocked or
+/// unmatched), so the caller can close the screen or drop them from a list.
+Future<bool> showSafetyMenu(
+  BuildContext context, {
+  required String userId,
+  required String userName,
+  String? matchId,
+  bool canUnmatch = true,
+  Future<void> Function()? onViewProfile,
+}) async {
+  final action = await showAppActionSheet<SafetyAction>(
+    context,
+    title: userName,
+    options: safetyMenuOptions(
+      showViewProfile: onViewProfile != null,
+      showUnmatch: matchId != null && canUnmatch,
+    ),
+  );
+  if (action == null || !context.mounted) return false;
+  switch (action) {
+    case SafetyAction.viewProfile:
+      await onViewProfile!();
+      return false;
+    case SafetyAction.report:
+      return SafetyActions.report(context,
+          userId: userId, userName: userName, matchId: matchId);
+    case SafetyAction.block:
+      return SafetyActions.block(context,
+          userId: userId, userName: userName, matchId: matchId);
+    case SafetyAction.unmatch:
+      return SafetyActions.unmatch(context,
+          matchId: matchId!, userName: userName);
+  }
+}
+
+/// The options [showSafetyMenu] offers, in order.
+List<AppSheetOption<SafetyAction>> safetyMenuOptions({
+  bool showViewProfile = false,
+  bool showUnmatch = false,
+}) =>
+    [
+      if (showViewProfile)
+        const AppSheetOption(
+          value: SafetyAction.viewProfile,
+          icon: Icons.person_outline_rounded,
+          label: 'View profile',
+        ),
+      const AppSheetOption(
+        value: SafetyAction.report,
+        icon: Icons.flag_outlined,
+        label: 'Report',
+      ),
+      const AppSheetOption(
+        value: SafetyAction.block,
+        icon: Icons.block_rounded,
+        label: 'Block',
+        destructive: true,
+      ),
+      if (showUnmatch)
+        const AppSheetOption(
+          value: SafetyAction.unmatch,
+          icon: Icons.heart_broken_outlined,
+          label: 'Unmatch',
+          destructive: true,
+        ),
+    ];
+
+/// The ⋯ button that opens Report / Block / Unmatch / Cancel for a person
+/// (see [showSafetyMenu]).
 ///
 /// [onRemoved] runs after a successful unmatch or block (including "block"
 /// at the end of a report). Use it to close the screen or drop the person
@@ -160,54 +231,22 @@ class SafetyMenuButton extends StatelessWidget {
     this.iconColor,
   });
 
-  Future<void> _handle(BuildContext context, _SafetyAction action) async {
-    final Future<bool> result = switch (action) {
-      _SafetyAction.unmatch => SafetyActions.unmatch(context,
-          matchId: matchId!, userName: userName),
-      _SafetyAction.block => SafetyActions.block(context,
-          userId: userId, userName: userName, matchId: matchId),
-      _SafetyAction.report => SafetyActions.report(context,
-          userId: userId, userName: userName, matchId: matchId),
-    };
-    if (await result) onRemoved?.call();
-  }
-
   @override
   Widget build(BuildContext context) {
-    final colors = context.colors;
-
-    PopupMenuItem<_SafetyAction> item(
-      _SafetyAction value,
-      IconData icon,
-      String label, {
-      bool destructive = false,
-    }) {
-      final color = destructive ? colors.error : colors.onSurface;
-      return PopupMenuItem(
-        value: value,
-        child: Row(
-          children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(width: AppSpacing.md),
-            Text(label, style: TextStyle(color: color)),
-          ],
-        ),
-      );
-    }
-
-    return PopupMenuButton<_SafetyAction>(
+    return IconButton(
       tooltip: 'Safety options for $userName',
       icon: Icon(Icons.more_vert_rounded,
           color: iconColor ?? context.patra.textSecondary),
-      onSelected: (action) => _handle(context, action),
-      itemBuilder: (_) => [
-        item(_SafetyAction.report, Icons.flag_outlined, 'Report'),
-        item(_SafetyAction.block, Icons.block_rounded, 'Block',
-            destructive: true),
-        if (matchId != null && canUnmatch)
-          item(_SafetyAction.unmatch, Icons.heart_broken_outlined, 'Unmatch',
-              destructive: true),
-      ],
+      onPressed: () async {
+        final removed = await showSafetyMenu(
+          context,
+          userId: userId,
+          userName: userName,
+          matchId: matchId,
+          canUnmatch: canUnmatch,
+        );
+        if (removed) onRemoved?.call();
+      },
     );
   }
 }

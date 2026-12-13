@@ -3,10 +3,77 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../utils/api_logger.dart';
 import '../utils/firestore_logger.dart';
 
-/// Account-level operations (deletion).
+/// Which field a failed password change should point at.
+enum PasswordChangeField { current, newPassword, form }
+
+/// Why [AccountService.changePassword] failed, and where to show it.
+class PasswordChangeError {
+  final PasswordChangeField field;
+  final String message;
+
+  const PasswordChangeError(this.field, this.message);
+}
+
+/// Account-level operations (password change, deletion).
 class AccountService {
   static final FirebaseFirestore _firestore = FirebaseFirestore.instance;
   static final FirebaseAuth _auth = FirebaseAuth.instance;
+
+  /// Changes the signed-in user's password after checking the current one.
+  ///
+  /// Firebase needs a recent sign-in to change a password, so this
+  /// re-authenticates with [currentPassword] first. Returns null on success.
+  static Future<PasswordChangeError?> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final user = _auth.currentUser;
+    final email = user?.email;
+    if (user == null || email == null) {
+      return const PasswordChangeError(
+          PasswordChangeField.form, 'You\'re not signed in.');
+    }
+
+    try {
+      await user.reauthenticateWithCredential(
+        EmailAuthProvider.credential(email: email, password: currentPassword),
+      );
+    } on FirebaseAuthException catch (e) {
+      return switch (e.code) {
+        'wrong-password' || 'invalid-credential' => const PasswordChangeError(
+            PasswordChangeField.current, 'That isn\'t your current password.'),
+        'too-many-requests' => const PasswordChangeError(
+            PasswordChangeField.form,
+            'Too many attempts. Wait a few minutes and try again.'),
+        'network-request-failed' => const PasswordChangeError(
+            PasswordChangeField.form,
+            'No connection. Check your internet and try again.'),
+        _ => const PasswordChangeError(PasswordChangeField.form,
+            'Couldn\'t check your password. Try again.'),
+      };
+    } catch (_) {
+      return const PasswordChangeError(PasswordChangeField.form,
+          'Couldn\'t check your password. Try again.');
+    }
+
+    try {
+      await user.updatePassword(newPassword);
+      return null;
+    } on FirebaseAuthException catch (e) {
+      return switch (e.code) {
+        'weak-password' => const PasswordChangeError(
+            PasswordChangeField.newPassword, 'Choose a stronger password.'),
+        'network-request-failed' => const PasswordChangeError(
+            PasswordChangeField.form,
+            'No connection. Check your internet and try again.'),
+        _ => const PasswordChangeError(PasswordChangeField.form,
+            'Couldn\'t change your password. Try again.'),
+      };
+    } catch (_) {
+      return const PasswordChangeError(PasswordChangeField.form,
+          'Couldn\'t change your password. Try again.');
+    }
+  }
 
   /// Deletes the current user's account and the data they own.
   ///

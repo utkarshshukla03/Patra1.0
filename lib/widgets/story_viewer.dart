@@ -207,65 +207,36 @@ class _StoryViewerState extends State<StoryViewer>
         ));
   }
 
+  /// ⋯ menu. Someone else's story: View profile, Report, Block, Cancel
+  /// (the same sheet as everywhere else). Your own: Delete, Cancel.
   Future<void> _showOptions() async {
     final story = _story;
-    final action = await _paused(() => showModalBottomSheet<String>(
-          context: context,
-          showDragHandle: true,
-          builder: (context) {
-            final error = context.colors.error;
-            return SafeArea(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: _isOwner
-                    ? [
-                        ListTile(
-                          leading:
-                              Icon(Icons.delete_outline_rounded, color: error),
-                          title: Text('Delete this story',
-                              style: TextStyle(color: error)),
-                          onTap: () => Navigator.pop(context, 'delete'),
-                        ),
-                      ]
-                    : [
-                        ListTile(
-                          leading: const Icon(Icons.person_outline_rounded),
-                          title: Text('View $_name\'s profile'),
-                          onTap: () => Navigator.pop(context, 'profile'),
-                        ),
-                        ListTile(
-                          leading: const Icon(Icons.flag_outlined),
-                          title: Text('Report $_name'),
-                          onTap: () => Navigator.pop(context, 'report'),
-                        ),
-                        ListTile(
-                          leading: Icon(Icons.block_rounded, color: error),
-                          title: Text('Block $_name',
-                              style: TextStyle(color: error)),
-                          onTap: () => Navigator.pop(context, 'block'),
-                        ),
-                      ],
+    if (_isOwner) {
+      final delete = await _paused(() => showAppActionSheet<bool>(
+            context,
+            title: 'Your story',
+            options: const [
+              AppSheetOption(
+                value: true,
+                icon: Icons.delete_outline_rounded,
+                label: 'Delete this story',
+                destructive: true,
               ),
-            );
-          },
-        ));
-    if (!mounted || action == null) return;
+            ],
+          ));
+      if (delete == true && mounted) await _delete(story);
+      return;
+    }
 
-    switch (action) {
-      case 'profile':
-        await _openProfile();
-      case 'delete':
-        await _delete(story);
-      case 'report' || 'block':
-        final removed = await _paused(() => action == 'report'
-            ? SafetyActions.report(context,
-                userId: story.userId, userName: _name)
-            : SafetyActions.block(context,
-                userId: story.userId, userName: _name));
-        if (removed && mounted) {
-          _close();
-          widget.onAuthorRemoved?.call();
-        }
+    final removed = await _paused(() => showSafetyMenu(
+          context,
+          userId: story.userId,
+          userName: _name,
+          onViewProfile: _openProfile,
+        ));
+    if (removed && mounted) {
+      _close();
+      widget.onAuthorRemoved?.call();
     }
   }
 

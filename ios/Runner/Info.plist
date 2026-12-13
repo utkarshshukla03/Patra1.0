@@ -27,7 +27,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Patra uses the camera so you can take photos for your stories and profile.</string>
+	<string>Patra uses the camera so you can take photos for your stories and profile, and scan other people's Patra codes.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Patra uses your location only when you choose to add it to a story, and to centre the campus map.</string>
 	<key>NSMicrophoneUsageDescription</key>

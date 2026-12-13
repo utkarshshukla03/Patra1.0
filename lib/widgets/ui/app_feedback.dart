@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/theme.dart';
+import 'app_button.dart';
 
 enum AppSnackTone { info, success, error }
 
@@ -98,4 +99,96 @@ Future<bool> showAppConfirmDialog(
     },
   );
   return result ?? false;
+}
+
+/// One choice in [showAppActionSheet].
+class AppSheetOption<T> {
+  final T value;
+  final IconData icon;
+  final String label;
+
+  /// Red, for actions that remove or can't be undone (block, delete).
+  final bool destructive;
+
+  const AppSheetOption({
+    required this.value,
+    required this.icon,
+    required this.label,
+    this.destructive = false,
+  });
+}
+
+/// A bottom sheet of choices with a title and a Cancel button. Returns the
+/// chosen option's value, or null for Cancel or a swipe down.
+Future<T?> showAppActionSheet<T>(
+  BuildContext context, {
+  required String title,
+  required List<AppSheetOption<T>> options,
+}) {
+  return showModalBottomSheet<T>(
+    context: context,
+    useSafeArea: true,
+    showDragHandle: true,
+    // Size to the options, and scroll at large text sizes.
+    isScrollControlled: true,
+    builder: (_) => AppActionSheet<T>(title: title, options: options),
+  );
+}
+
+/// The sheet behind [showAppActionSheet]. Pops the chosen value, or null
+/// for Cancel.
+class AppActionSheet<T> extends StatelessWidget {
+  final String title;
+  final List<AppSheetOption<T>> options;
+
+  const AppActionSheet({super.key, required this.title, required this.options});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = context.colors;
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.screen, 0, AppSpacing.screen, AppSpacing.sm),
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: context.text.titleMedium,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+          for (final option in options)
+            Builder(builder: (context) {
+              final color =
+                  option.destructive ? colors.error : colors.onSurface;
+              return ListTile(
+                minTileHeight: AppSizes.minTapTarget + AppSpacing.sm,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: AppSpacing.screen),
+                leading: Icon(option.icon, color: color),
+                title: Text(option.label, style: TextStyle(color: color)),
+                onTap: () => Navigator.pop(context, option.value),
+              );
+            }),
+          const Divider(height: AppSpacing.lg),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+                AppSpacing.screen, 0, AppSpacing.screen, AppSpacing.lg),
+            child: AppButton.secondary(
+              label: 'Cancel',
+              expand: true,
+              onPressed: () => Navigator.pop(context),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
